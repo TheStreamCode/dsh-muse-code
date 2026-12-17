@@ -185,6 +185,15 @@ GitHub Issues using the bug report form. See [SUPPORT.md](SUPPORT.md). The
 plugin cannot obtain, restore, or protect a Meta account, subscription, or
 credential.
 
+## Other Muse Code integrations
+
+The same subscription sign-in is also available in
+[Muse Spark for Hermes Agent](https://github.com/TheStreamCode/hermes-muse-code),
+[Muse Spark for OpenClaw](https://github.com/TheStreamCode/openclaw-muse-code) and
+[Muse Code Auth for opencode](https://github.com/TheStreamCode/opencode-muse-auth).
+For a dark pixel-art look in DSH, see the related
+[Abyssal Whale theme](https://github.com/TheStreamCode/deepseek-harness-theme-abyssal-whale).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Pull requests must pass the required CI
