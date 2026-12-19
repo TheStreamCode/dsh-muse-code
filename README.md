@@ -29,7 +29,7 @@ and restores them in the answer. The behavior is pinned in
 
 | | |
 | --- | --- |
-| Package | `@thestreamcode/dsh-muse-code` 0.4.0 |
+| Package | `@thestreamcode/dsh-muse-code` 0.4.1 |
 | Distribution | npm (`@thestreamcode/dsh-muse-code`), GitHub source and local checkouts |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Requirements | DSH `0.3.0-rc.4` or a compatible 0.3.x release with the shipped pi-ai `meta` provider; Node.js 24 or newer |
