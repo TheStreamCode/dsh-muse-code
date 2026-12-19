@@ -6,6 +6,8 @@ Muse Code subscription integration for DeepSeek Harness
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/TheStreamCode/dsh-muse-code)](https://github.com/TheStreamCode/dsh-muse-code/releases/latest)
 
+![Muse Code cover: the cream-colored Muse mascot riding a pixel-art whale under a violet aurora](assets/cover.webp)
+
 DeepSeek Harness (DSH) ships Meta's Muse Code subscription as the pi-ai `meta`
 provider with its device-code sign-in flow. This bundle connects that
 provider to the surfaces you work in: it declares the route so the provider
@@ -29,7 +31,7 @@ and restores them in the answer. The behavior is pinned in
 
 | | |
 | --- | --- |
-| Package | `@thestreamcode/dsh-muse-code` 0.4.1 |
+| Package | `@thestreamcode/dsh-muse-code` 0.4.2 |
 | Distribution | npm (`@thestreamcode/dsh-muse-code`), GitHub source and local checkouts |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Requirements | DSH `0.3.0-rc.4` or a compatible 0.3.x release with the shipped pi-ai `meta` provider; Node.js 24 or newer |
