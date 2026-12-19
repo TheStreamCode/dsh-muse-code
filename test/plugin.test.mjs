@@ -44,6 +44,7 @@ const NEUTRAL_NOTICE = {
 }
 const STUB_ADAPTER = () =>
   Promise.resolve({ baseUrl: "http://127.0.0.1:43219/v1", close: async () => {} })
+const OWNER_PEER = { principal: { kind: "owner" } }
 
 function makeSettings(rows) {
   const updates = []
@@ -450,7 +451,7 @@ test("the command reports a missing flow, a busy flow, and a failed attempt", as
   assert.match(failedResult.text, /Meta login was denied\./)
 })
 
-test("the login route starts the sign-in and answers JSON with CORS", async () => {
+test("the login route starts the sign-in and answers JSON for the owner without wildcard CORS", async () => {
   const { ctx } = makeContext()
   ctx.authorization.begin = async (request) => {
     request.interaction.notify(NEUTRAL_NOTICE)
@@ -458,9 +459,9 @@ test("the login route starts the sign-in and answers JSON with CORS", async () =
   }
   const handler = createLoginRouteHandler(ctx, { openBrowser: () => true })
   const { response, state } = makeResponse()
-  await handler({ method: "POST" }, response)
+  await handler({ method: "POST" }, response, OWNER_PEER)
   assert.equal(state.status, 200)
-  assert.equal(state.headers["access-control-allow-origin"], "*")
+  assert.equal(state.headers["access-control-allow-origin"], undefined)
   const payload = JSON.parse(state.body)
   assert.equal(payload.ok, true)
   assert.equal(payload.code, "ABCD-EFGH")
@@ -475,7 +476,7 @@ test("the login route answers a plain navigation with a polling page", async () 
   }
   const handler = createLoginRouteHandler(ctx, { openBrowser: () => true })
   const { response, state } = makeResponse()
-  await handler({ method: "GET" }, response)
+  await handler({ method: "GET" }, response, OWNER_PEER)
   assert.equal(state.status, 200)
   assert.match(state.headers["content-type"] ?? "", /text\/html/)
   assert.match(state.body, /ABCD-EFGH/)
@@ -488,14 +489,14 @@ test("the login route answers a plain navigation with a polling page", async () 
 test("the login route reports a busy flow and times out with a cancel", async () => {
   const busy = makeContext({ inFlight: true })
   const busyResponse = makeResponse()
-  await createLoginRouteHandler(busy.ctx)({ method: "POST" }, busyResponse.response)
+  await createLoginRouteHandler(busy.ctx)({ method: "POST" }, busyResponse.response, OWNER_PEER)
   assert.equal(busyResponse.state.status, 409)
   assert.equal(JSON.parse(busyResponse.state.body).reason, "busy")
 
   const slow = makeContext()
   slow.ctx.authorization.begin = () => new Promise((resolve) => setTimeout(() => resolve({ status: "cancelled" }), 50))
   const slowResponse = makeResponse()
-  await createLoginRouteHandler(slow.ctx, { timeoutMs: 5 })({ method: "POST" }, slowResponse.response)
+  await createLoginRouteHandler(slow.ctx, { timeoutMs: 5 })({ method: "POST" }, slowResponse.response, OWNER_PEER)
   assert.equal(slowResponse.state.status, 504)
   assert.deepEqual(slow.cancels, ["llm-pi-ai/meta"])
 })
@@ -506,6 +507,7 @@ test("the status route reports authorized, pending, failed, and idle", async () 
   await createStatusRouteHandler(authorized.ctx, { credentials: () => authorized.credentials })(
     { method: "GET" },
     authorizedResponse.response,
+    OWNER_PEER,
   )
   assert.equal(JSON.parse(authorizedResponse.state.body).state, "authorized")
 
@@ -516,6 +518,7 @@ test("the status route reports authorized, pending, failed, and idle", async () 
   await createStatusRouteHandler(pending.ctx, { state, credentials: () => pending.credentials })(
     { method: "GET" },
     pendingResponse.response,
+    OWNER_PEER,
   )
   const pendingBody = JSON.parse(pendingResponse.state.body)
   assert.equal(pendingBody.state, "pending")
@@ -528,6 +531,7 @@ test("the status route reports authorized, pending, failed, and idle", async () 
   await createStatusRouteHandler(failed.ctx, { state: failedState, credentials: () => failed.credentials })(
     { method: "GET" },
     failedResponse.response,
+    OWNER_PEER,
   )
   assert.equal(JSON.parse(failedResponse.state.body).state, "failed")
 
@@ -536,8 +540,40 @@ test("the status route reports authorized, pending, failed, and idle", async () 
   await createStatusRouteHandler(idle.ctx, { credentials: () => idle.credentials })(
     { method: "GET" },
     idleResponse.response,
+    OWNER_PEER,
   )
   assert.equal(JSON.parse(idleResponse.state.body).state, "idle")
+})
+
+test("the sign-in and status routes reject non-owner and anonymous peers", async () => {
+  const { ctx } = makeContext()
+  let started = false
+  ctx.authorization.begin = async () => {
+    started = true
+    return { status: "authorized" }
+  }
+  const guest = { principal: { kind: "guest" } }
+
+  const deniedLogin = makeResponse()
+  await createLoginRouteHandler(ctx, { openBrowser: () => true })(
+    { method: "POST" }, deniedLogin.response, guest,
+  )
+  assert.equal(deniedLogin.state.status, 403)
+  assert.equal(JSON.parse(deniedLogin.state.body).reason, "owner-only")
+  assert.equal(started, false, "a non-owner never starts the device-code flow")
+
+  const deniedStatus = makeResponse()
+  await createStatusRouteHandler(ctx, { credentials: () => ctx.credentials })(
+    { method: "GET" }, deniedStatus.response, guest,
+  )
+  assert.equal(deniedStatus.state.status, 403)
+  assert.equal(JSON.parse(deniedStatus.state.body).reason, "owner-only")
+
+  const anonymous = makeResponse()
+  await createStatusRouteHandler(ctx, { credentials: () => ctx.credentials })(
+    { method: "GET" }, anonymous.response,
+  )
+  assert.equal(anonymous.state.status, 403)
 })
 
 test("model entries mirror the catalog for Spark and use family defaults otherwise", () => {

@@ -7,7 +7,7 @@
     "name": "Michael Gasperini",
     "url": "https://mikesoft.it"
   },
-  "homepage": "https://github.com/TheStreamCode/dsh-muse-code",
+  "homepage": "https://github.com/TheStreamCode/dsh-muse-code#readme",
   "repository": "github:TheStreamCode/dsh-muse-code",
   "bugs": {
     "url": "https://github.com/TheStreamCode/dsh-muse-code/issues"
@@ -17,6 +17,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./client/client.js",
+    "./icon": "./assets/icon-180.png",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
@@ -26,10 +27,17 @@
     "locale/*.json",
     "cordis.patch.yml",
     "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "SECURITY.md",
+    "SUPPORT.md",
     "DISCLAIMER.md",
     "AUTH_CONTRACT.md",
     "LICENSE",
-    "ADAPTER_CONTRACT.md"
+    "ADAPTER_CONTRACT.md",
+    "docs",
+    "assets/icon-180.png"
   ],
   "dsh": {
     "bundle": {
@@ -44,7 +52,11 @@
     }
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

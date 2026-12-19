@@ -185,10 +185,19 @@ type CredentialsFace = {
   ): Promise<unknown>
 }
 
+/** Principal facts supplied by DSH's authenticated WebServer. */
+type RequestPeer = { principal?: { kind?: string } }
+
+type RouteHandler = (
+  request: IncomingMessage,
+  response: ServerResponse,
+  peer?: RequestPeer,
+) => Promise<void>
+
 type WebRoute = {
   kind: "exact" | "prefix"
   path: string
-  handler(request: IncomingMessage, response: ServerResponse): Promise<void>
+  handler: RouteHandler
 }
 
 type WebServerFace = {
@@ -480,9 +489,10 @@ export function museLoginCommand(
 export function createLoginRouteHandler(
   ctx: HostContext,
   options: SignInOptions = {},
-): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
-  return async (request, response) => {
-    setCorsHeaders(response)
+): RouteHandler {
+  return async (request, response, peer) => {
+    setNoStoreHeaders(response)
+    if (!requireOwner(response, peer)) return
     if (request.method === "OPTIONS") {
       response.writeHead(204)
       response.end()
@@ -525,9 +535,10 @@ export function createLoginRouteHandler(
 export function createStatusRouteHandler(
   ctx: HostContext,
   options: SignInOptions = {},
-): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
-  return async (request, response) => {
-    setCorsHeaders(response)
+): RouteHandler {
+  return async (request, response, peer) => {
+    setNoStoreHeaders(response)
+    if (!requireOwner(response, peer)) return
     if (request.method === "OPTIONS") {
       response.writeHead(204)
       response.end()
@@ -1159,10 +1170,18 @@ export async function mintInferenceKey(
   return typeof apiKey === "string" && apiKey.length > 0 ? apiKey : undefined
 }
 
-function setCorsHeaders(response: ServerResponse): void {
-  response.setHeader("Access-Control-Allow-Origin", "*")
-  response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-  response.setHeader("Access-Control-Allow-Headers", "content-type")
+/** Raw WebServer routes admit any live Peer; the sign-in routes stay owner-only. */
+function requireOwner(response: ServerResponse, peer: RequestPeer | undefined): boolean {
+  if (peer?.principal?.kind === "owner") return true
+  sendJson(response, 403, {
+    ok: false,
+    reason: "owner-only",
+    text: "Muse Code sign-in is available only to the owner of this DSH Host.",
+  })
+  return false
+}
+
+function setNoStoreHeaders(response: ServerResponse): void {
   response.setHeader("Cache-Control", "no-store")
 }
 

@@ -5,6 +5,22 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- README now follows the sibling plugin layout: an at-a-glance table, a Plugins UI install path for npm, and notes on the on-demand **Versions** update flow.
+- Package metadata now declares Node.js 24 or newer and DSH `^0.3.0-rc.4`, sets public publish access, exports the existing 180 px icon, and ships the documentation files referenced from the README.
+- CI now tests Node.js 24, matching the supported runtime.
+
+### Security
+
+- The Muse Code sign-in and status routes now accept only the authenticated owner principal and no longer send wildcard CORS headers.
+
+### Fixed
+
+- Documentation no longer says a pay-as-you-go `META_API_KEY` can replace sign-in on the bundle's `muse-code-oauth` route, which resolves `MUSE_CODE_SUB_TOKEN`.
+
 ## [0.4.0] - 2026-11-01
 
 ### Added

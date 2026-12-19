@@ -118,10 +118,17 @@ type CredentialsFace = {
     deleteRecord?(key: string): Promise<void>;
     modifyRecord?(key: string, update: (current: CredentialRecord | undefined) => Promise<CredentialRecord | undefined>): Promise<unknown>;
 };
+/** Principal facts supplied by DSH's authenticated WebServer. */
+type RequestPeer = {
+    principal?: {
+        kind?: string;
+    };
+};
+type RouteHandler = (request: IncomingMessage, response: ServerResponse, peer?: RequestPeer) => Promise<void>;
 type WebRoute = {
     kind: "exact" | "prefix";
     path: string;
-    handler(request: IncomingMessage, response: ServerResponse): Promise<void>;
+    handler: RouteHandler;
 };
 type WebServerFace = {
     register(route: WebRoute): () => void;
@@ -211,7 +218,7 @@ export declare function museLoginCommand(ctx: HostContext, options?: SignInOptio
  * @param options - injected side effects, overridable in tests.
  * @returns an HTTP handler for {@link LOGIN_ROUTE}.
  */
-export declare function createLoginRouteHandler(ctx: HostContext, options?: SignInOptions): (request: IncomingMessage, response: ServerResponse) => Promise<void>;
+export declare function createLoginRouteHandler(ctx: HostContext, options?: SignInOptions): RouteHandler;
 /**
  * Build the exact Web route that reports the sign-in state, so the Settings
  * control can flip to "Signed in" after Meta confirms.
@@ -219,7 +226,7 @@ export declare function createLoginRouteHandler(ctx: HostContext, options?: Sign
  * @param options - injected side effects, overridable in tests.
  * @returns an HTTP handler for {@link STATUS_ROUTE}.
  */
-export declare function createStatusRouteHandler(ctx: HostContext, options?: SignInOptions): (request: IncomingMessage, response: ServerResponse) => Promise<void>;
+export declare function createStatusRouteHandler(ctx: HostContext, options?: SignInOptions): RouteHandler;
 /**
  * Start one sign-in attempt and wait for the actionable device-code notice.
  * The attempt itself keeps running after the notice, so Meta's approval is

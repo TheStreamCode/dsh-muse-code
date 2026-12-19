@@ -25,31 +25,55 @@ and restores them in the answer. The behavior is pinned in
 > or credentials. Use it at your own risk. Read [DISCLAIMER.md](DISCLAIMER.md)
 > before installing.
 
+## At a glance
+
+| | |
+| --- | --- |
+| Package | `@thestreamcode/dsh-muse-code` 0.4.0 |
+| Distribution | npm (`@thestreamcode/dsh-muse-code`), GitHub source and local checkouts |
+| Type | DeepSeek Harness Host + Client plugin bundle |
+| Requirements | DSH `0.3.0-rc.4` or a compatible 0.3.x release with the shipped pi-ai `meta` provider; Node.js 24 or newer |
+| Verified by CI | Typecheck and test suite on Node.js 24 |
+| Runtime dependencies | None; TypeScript and `@types/node` are development-only |
+| Account | A Meta account with an active Muse Code subscription |
+| Storage | DSH credential store and the `llm-pi-ai/meta` settings record |
+
 ## Install
 
-From the npm registry:
+### From npm (recommended)
 
-```bash
-dsh plugin --profile desktop add @thestreamcode/dsh-muse-code
-```
+1. Open **Plugins** in the DSH sidebar.
+2. Choose **Add plugin**.
+3. Enter the package name and start the installation:
 
-From the public GitHub repository:
+   ```text
+   @thestreamcode/dsh-muse-code
+   ```
+
+4. Keep the installed bundle switched on. Reload or restart DSH if it reports that a reload is needed.
+5. Continue with [Quick start](#quick-start) to sign in from **Settings → Muse Code OAuth**.
+
+The npm install is the updatable distribution. Opening **Plugins > Muse Code** asks DSH to check the registry for newer compatible versions; the bundle page has a **Versions** section with **Check again** and **Update**. Update replaces the installed version in place, without a manual uninstall. DSH reports when a reload or restart is needed. This is an on-demand registry check, not a background auto-install. pnpm's configured release-age policy can delay a just-published version until that window passes.
+
+### From GitHub source
 
 ```bash
 dsh plugin --profile desktop add github:TheStreamCode/dsh-muse-code
 ```
 
-From a local checkout:
+GitHub source installs are not updated through the npm **Versions** section; reinstall or switch to the npm package for registry updates.
+
+### From a local checkout
 
 ```bash
 dsh plugin --profile desktop add link:C:\path\to\dsh-muse-code
 ```
 
-No manual profile edit is required. Restart DSH after installing or upgrading.
+Use a local checkout for development. It is not updated through **Versions**; after changing code, rebuild and reload or restart DSH. No manual profile edit is required. For a `web` profile, the npm package can be installed from a terminal with `dsh plugin --profile web add @thestreamcode/dsh-muse-code`.
 
 ## Quick start
 
-1. Install the bundle and restart DSH.
+1. Install the bundle as described above and reload or restart DSH when prompted.
 2. Open **Settings → Muse Code OAuth** and press **Sign in with Meta**. The
    Host runs DSH's device-code flow, opens the verification page, and shows the
    code.
@@ -82,8 +106,8 @@ page states, actions, and provider-row migration are documented in
 
 ## Requirements
 
-- DeepSeek Harness `0.2.1-rc.3` or newer, with the pi-ai `meta` provider.
-- Node.js 20 or newer on the DSH host; CI runs Node.js 20, 22, and 24.
+- DeepSeek Harness `0.3.0-rc.4` or a compatible 0.3.x release, with the pi-ai `meta` provider. The package declares `engines.dsh: "^0.3.0-rc.4"`.
+- Node.js 24 or newer on the DSH host, as declared by `engines.node`; CI runs Node.js 24.
 - A Meta account with an active Muse Code subscription.
 - No separate service, CLI, or key file.
 
@@ -95,7 +119,7 @@ page states, actions, and provider-row migration are documented in
 | **Muse Code OAuth** page | Starts the device-code flow and follows the status until **Signed in**. | available after install |
 | `/muse-login` | The same sign-in from a chat or CLI surface. | available after install |
 | Live model catalog | Account chat models, written into the route when it has no list. | synced after sign-in |
-| `META_API_KEY` | Optional pay-as-you-go key accepted instead of the sign-in. | unset |
+| `META_API_KEY` | Not used by the bundle's `muse-code-oauth` route, which resolves `MUSE_CODE_SUB_TOKEN`; set it only on a separate pay-as-you-go route. | unset |
 | `MUSE_CODE_ADAPTER` | `off` keeps the local proxy but disables the reshaping. | unset |
 | Model | Any model the route serves. | `muse-spark-1.3` |
 
@@ -144,7 +168,7 @@ A 403 mentioning `client_attestation_denied` should no longer happen for
 colliding tool names while the adapter runs. If it does, the adapter could not
 bind a loopback port, `MUSE_CODE_ADAPTER=off` is set, or Meta changed the gate.
 Signing in again does not change it; the alternatives are Muse Code itself or
-a pay-as-you-go key.
+a separately configured pay-as-you-go route.
 
 ### Requests fail with 401
 
@@ -161,7 +185,7 @@ More failures: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Development
 
-Requirements: Node.js 20 or newer and npm.
+Requirements: Node.js 24 or newer and npm.
 
 ```bash
 git clone https://github.com/TheStreamCode/dsh-muse-code.git

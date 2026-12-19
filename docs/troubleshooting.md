@@ -11,7 +11,7 @@ installing; in a headless profile the command surface does not exist by design.
 ## The sign-in reports that no Meta sign-in flow is registered
 
 This DSH build does not ship the Meta provider. Update to DeepSeek Harness
-`0.2.1-rc.3` or newer, restart, and retry.
+`0.3.0-rc.4` or a compatible 0.3.x release, restart, and retry.
 
 ## Meta denies the login, or the subscription is inactive
 
