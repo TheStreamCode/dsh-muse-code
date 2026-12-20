@@ -231,7 +231,7 @@ Other unofficial plugins from the same author:
 - [Memory](https://github.com/TheStreamCode/dsh-memory) ([npm](https://www.npmjs.com/package/@thestreamcode/dsh-memory)): curated cross-session memory with one `memory` tool, automatic prompt recall and a sidebar page for editing notes.
 - [Prompt Enhancer](https://github.com/TheStreamCode/dsh-prompt-enhancer) ([npm](https://www.npmjs.com/package/@thestreamcode/dsh-prompt-enhancer)): rewrites a composer draft with the chat model or a pinned model, using recent chat context, an editable system prompt and a sidebar page.
 - [Pod](https://github.com/TheStreamCode/dsh-pod) ([npm](https://www.npmjs.com/package/@thestreamcode/dsh-pod)): a local crew of custom expert agents with direct chats, private memory, opt-in routines, Gaze 3D portraits, slash-command teams and native Agent Teams delegation.
-- [Abyssal Whale](https://github.com/TheStreamCode/deepseek-harness-theme-abyssal-whale) ([npm](https://www.npmjs.com/package/dsh-abyssal-whale)): an OLED-first static pixel-art theme with whale artwork and cobalt accents.
+- [Abyssal Whale](https://github.com/TheStreamCode/deepseek-harness-theme-abyssal-whale) ([npm](https://www.npmjs.com/package/@thestreamcode/dsh-abyssal-whale)): an OLED-first static pixel-art theme with whale artwork and cobalt accents.
 
 ## Contributing
 
@@ -247,3 +247,4 @@ MIT — see [`LICENSE`](LICENSE). The software is provided "as is"; see
 
 Maintained by [Michael Gasperini (Mikesoft)](https://mikesoft.it).
 If this project is useful to you, consider [sponsoring its maintenance](https://github.com/sponsors/TheStreamCode).
+
