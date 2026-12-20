@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
+import { access, readFile } from "node:fs/promises"
 import {
   apply,
   CREDENTIAL_REFERENCE,
@@ -22,6 +22,8 @@ import {
   prettifyModelName,
   readSignInNotice,
   refreshCredentialRecord,
+  signInPage,
+  startSignIn,
   STATUS_ROUTE,
   syncCredentialState,
   syncMuseModels,
@@ -162,6 +164,14 @@ test("manifest: bundle patch inserts one row and the client half is exported", a
   assert.equal(manifest.exports["./client"], "./client/client.js")
   assert.ok(manifest.files.includes("client/client.js"))
   assert.ok(manifest.files.includes("locale/*.json"))
+  assert.equal(manifest.engines.dsh, "^0.3.0-rc.4")
+  assert.match(manifest.engines.node, /^>=24/)
+  assert.equal(manifest.main, "./lib/index.js")
+  for (const target of ["./lib/index.js", "./client/client.js", "./assets/icon-180.png"]) {
+    await access(new URL(`../${target.slice(2)}`, import.meta.url))
+  }
+  await access(new URL("../locale/en.json", import.meta.url))
+  assert.equal(manifest.dependencies, undefined)
 
   const patch = await readFile(new URL("../cordis.patch.yml", import.meta.url), "utf8")
   assert.match(patch, new RegExp(`name: '${PACKAGE}'`))
@@ -185,6 +195,32 @@ test("plugin registers the command, both routes, the settings write, and credent
       ["exact", STATUS_ROUTE],
     ],
   )
+})
+
+test("MUSE_CODE_ADAPTER=off reaches the adapter while the loopback route stays in place", () => {
+  const disabled = []
+  const { ctx } = makeContext()
+  apply(ctx, {
+    env: { MUSE_CODE_ADAPTER: "off" },
+    adapter: async (options) => {
+      disabled.push(options)
+      return { baseUrl: "http://127.0.0.1:43219/v1", close: async () => {} }
+    },
+  })
+  assert.equal(disabled.length, 1)
+  assert.equal(disabled[0].passthrough, true)
+
+  const enabled = []
+  const normal = makeContext()
+  apply(normal.ctx, {
+    env: {},
+    adapter: async (options) => {
+      enabled.push(options)
+      return { baseUrl: "http://127.0.0.1:43219/v1", close: async () => {} }
+    },
+  })
+  assert.equal(enabled.length, 1)
+  assert.equal(enabled[0].passthrough, false)
 })
 
 test("a Meta subscription client restriction is not reported as an invalid API key", async () => {
@@ -373,6 +409,46 @@ test("route declaration wires the credential-dot reference", async () => {
   assert.equal(alreadyRouted.updates.length, 0)
 })
 
+test("a stored loopback baseURL falls back to the direct endpoint when the adapter cannot bind", async () => {
+  const stale = makeSettings([
+    {
+      ns: "llm-pi-ai",
+      revision: 8,
+      value: {
+        providers: {
+          meta: {
+            displayName: "muse-code-oauth",
+            apiKeyEnv: CREDENTIAL_REFERENCE,
+            baseURL: "http://127.0.0.1:43219/v1",
+          },
+        },
+      },
+    },
+  ])
+  assert.equal(await ensureMuseRoute(stale.settings, undefined, { attempts: 1 }), true)
+  assert.deepEqual(stale.updates[0].patch, {
+    providers: { meta: { baseURL: "https://api.meta.ai/v1" } },
+  })
+
+  const custom = makeSettings([
+    {
+      ns: "llm-pi-ai",
+      revision: 8,
+      value: {
+        providers: {
+          meta: {
+            displayName: "muse-code-oauth",
+            apiKeyEnv: CREDENTIAL_REFERENCE,
+            baseURL: "https://gateway.example/v1",
+          },
+        },
+      },
+    },
+  ])
+  assert.equal(await ensureMuseRoute(custom.settings, undefined, { attempts: 1 }), false)
+  assert.equal(custom.updates.length, 0)
+})
+
 test("seam notices and raw adapter notices both become instructions", () => {
   const neutral = readSignInNotice(NEUTRAL_NOTICE)
   assert.deepEqual(neutral, {
@@ -398,7 +474,9 @@ test("instruction text carries the code and the browser hint", () => {
   assert.match(opened, /ABCD-EFGH/)
   assert.match(opened, /browser tab should have opened/)
   assert.doesNotMatch(opened, /https:\/\/auth\.meta\.com/)
-  assert.match(formatSignInText(instruction, false), /Open the sign-in page/)
+  const manual = formatSignInText(instruction, false)
+  assert.match(manual, /Open the sign-in page/)
+  assert.match(manual, /https:\/\/auth\.meta\.com\/oauth\/device\/\?code=ABCD-EFGH/)
 })
 
 test("the command waits for Meta and reports the final state", async () => {
@@ -429,6 +507,7 @@ test("the command returns the instructions when no browser opened", async () => 
   const result = await museLoginCommand(ctx, { openBrowser: () => false, waitForResultMs: 0 }).handler({})
   assert.equal(result.kind, "success")
   assert.match(result.text, /ABCD-EFGH/)
+  assert.match(result.text, /https:\/\/auth\.meta\.com\/oauth\/device\/\?code=ABCD-EFGH/)
 })
 
 test("the command reports a missing flow, a busy flow, and a failed attempt", async () => {
@@ -465,12 +544,15 @@ test("the login route starts the sign-in and answers JSON for the owner without 
   const payload = JSON.parse(state.body)
   assert.equal(payload.ok, true)
   assert.equal(payload.code, "ABCD-EFGH")
-  assert.equal(payload.opened, true)
+  assert.equal(payload.opened, false, "an already authorized flow opens no browser")
+  assert.match(payload.text, /signed in/i)
 })
 
-test("the login route answers a plain navigation with a polling page", async () => {
+test("the login route answers a plain navigation with a start page and no device flow", async () => {
   const { ctx } = makeContext()
+  let started = 0
   ctx.authorization.begin = async (request) => {
+    started += 1
     request.interaction.notify(NEUTRAL_NOTICE)
     return { status: "authorized" }
   }
@@ -479,11 +561,180 @@ test("the login route answers a plain navigation with a polling page", async () 
   await handler({ method: "GET" }, response, OWNER_PEER)
   assert.equal(state.status, 200)
   assert.match(state.headers["content-type"] ?? "", /text\/html/)
-  assert.match(state.body, /ABCD-EFGH/)
+  assert.equal(started, 0, "loading the page must not start a device flow")
+  assert.match(state.body, /Start sign-in/)
+  assert.match(state.body, new RegExp(LOGIN_ROUTE))
   assert.match(state.body, new RegExp(STATUS_ROUTE))
+  assert.match(state.body, /pagehide/, "the page clears its poll timer on unload")
+  assert.match(state.body, /clearTimeout/)
   const script = state.body.match(/<script>([\s\S]*?)<\/script>/)?.[1]
   assert.ok(script)
   assert.doesNotThrow(() => new Function(script))
+})
+
+test("a navigation while a flow runs adopts it without starting or cancelling another", async () => {
+  const running = makeContext({ inFlight: true })
+  let started = 0
+  running.ctx.authorization.begin = async () => {
+    started += 1
+    return { status: "cancelled" }
+  }
+  const { response, state } = makeResponse()
+  await createLoginRouteHandler(running.ctx)({ method: "GET" }, response, OWNER_PEER)
+  assert.equal(state.status, 200)
+  assert.equal(started, 0)
+  assert.deepEqual(running.cancels, [], "opening the page leaves the running flow alone")
+})
+
+/** Minimal document, window and timer stubs for the served sign-in page. */
+function createPageHarness() {
+  const elements = new Map()
+  const elementListeners = new Map()
+  const windowListeners = new Map()
+  for (const id of ["text", "code-row", "code", "link-row", "link", "error", "start"]) {
+    const node = {
+      id,
+      hidden: false,
+      textContent: "",
+      href: "",
+      disabled: false,
+      addEventListener(type, listener) {
+        elementListeners.set(`${id}:${type}`, listener)
+      },
+      removeAttribute(name) {
+        if (name === "href") node.href = ""
+      },
+    }
+    elements.set(id, node)
+  }
+  const timers = new Map()
+  const cleared = []
+  let nextTimer = 1
+  return {
+    document: { getElementById: (id) => elements.get(id) ?? null },
+    window: {
+      addEventListener(type, listener) {
+        windowListeners.set(type, listener)
+      },
+    },
+    elements,
+    elementListeners,
+    windowListeners,
+    timers,
+    cleared,
+    setTimeout(callback) {
+      const id = nextTimer
+      nextTimer += 1
+      timers.set(id, callback)
+      return id
+    },
+    clearTimeout(id) {
+      cleared.push(id)
+      timers.delete(id)
+    },
+    fireTimer(id) {
+      const callback = timers.get(id)
+      timers.delete(id)
+      callback()
+    },
+  }
+}
+
+async function settle() {
+  await new Promise((resolve) => setImmediate(resolve))
+}
+
+test("the served page starts only on request, adopts the flow, and clears its timer", async () => {
+  const html = signInPage()
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+  assert.ok(script)
+  const page = createPageHarness()
+  const calls = []
+  const queue = [{ ok: true, body: { state: "idle" } }]
+  const fetchStub = (url, init) => {
+    calls.push({ url, method: init?.method ?? "GET" })
+    const next = queue.shift()
+    return Promise.resolve({
+      ok: next.ok !== false,
+      status: next.status ?? 200,
+      json: () => Promise.resolve(next.body),
+    })
+  }
+  const boot = new Function("document", "window", "fetch", "setTimeout", "clearTimeout", script)
+  boot(page.document, page.window, fetchStub, (fn) => page.setTimeout(fn), (id) => page.clearTimeout(id))
+  await settle()
+
+  assert.deepEqual(calls, [{ url: STATUS_ROUTE, method: "GET" }])
+  assert.equal(page.elements.get("start").hidden, false)
+  assert.match(page.elements.get("text").textContent, /Not signed in/)
+  assert.equal(page.timers.size, 0)
+
+  queue.push({
+    ok: true,
+    body: {
+      ok: true,
+      text: "Muse Code sign-in started. Confirm the code ABCD-EFGH there.",
+      code: "ABCD-EFGH",
+      url: "https://auth.meta.com/oidc/device/?code=ABCD-EFGH",
+    },
+  })
+  await page.elementListeners.get("start:click")()
+  await settle()
+  assert.deepEqual(calls[1], { url: LOGIN_ROUTE, method: "POST" })
+  assert.equal(page.elements.get("code").textContent, "ABCD-EFGH")
+  assert.equal(page.elements.get("code-row").hidden, false)
+  assert.equal(page.elements.get("link").href, "https://auth.meta.com/oidc/device/?code=ABCD-EFGH")
+  assert.equal(page.elements.get("link-row").hidden, false)
+  assert.equal(page.elements.get("start").hidden, true)
+  assert.equal(page.timers.size, 1, "a pending flow polls the status route")
+
+  const firstTimer = [...page.timers.keys()][0]
+  queue.push({ ok: true, body: { state: "authorized", text: "Muse Code is signed in." } })
+  page.fireTimer(firstTimer)
+  await settle()
+  assert.match(page.elements.get("text").textContent, /signed in/i)
+  assert.equal(page.elements.get("start").textContent, "Sign in again")
+  assert.equal(page.elements.get("start").hidden, false)
+  assert.equal(page.timers.size, 0)
+
+  queue.push(
+    {
+      ok: false,
+      status: 409,
+      body: { ok: false, reason: "busy", text: "A Muse Code sign-in is already running." },
+    },
+    {
+      ok: true,
+      body: { state: "pending", text: "Confirm the code BUSY-CODE there.", code: "BUSY-CODE" },
+    },
+  )
+  await page.elementListeners.get("start:click")()
+  await settle()
+  assert.equal(page.elements.get("code").textContent, "BUSY-CODE")
+  assert.match(page.elements.get("text").textContent, /BUSY-CODE|already running/)
+  assert.equal(page.timers.size, 1, "a refused start follows the running flow")
+
+  queue.push({
+    ok: true,
+    body: {
+      ok: true,
+      text: "Muse Code sign-in started.",
+      code: "ZZZZ-ZZZZ",
+      url: "javascript:alert(1)",
+    },
+  })
+  await page.elementListeners.get("start:click")()
+  await settle()
+  assert.equal(page.elements.get("code").textContent, "ZZZZ-ZZZZ")
+  assert.equal(page.elements.get("link-row").hidden, true, "a non-http(s) link is never rendered")
+  assert.equal(page.elements.get("link").href, "")
+  assert.equal(page.timers.size, 1)
+
+  const pendingTimer = [...page.timers.keys()][0]
+  page.windowListeners.get("pagehide")()
+  assert.equal(page.timers.size, 0, "closing the page clears its poll timer")
+  assert.ok(page.cleared.includes(pendingTimer))
+  assert.equal(page.windowListeners.has("beforeunload"), true)
 })
 
 test("the login route reports a busy flow and times out with a cancel", async () => {
@@ -492,6 +743,7 @@ test("the login route reports a busy flow and times out with a cancel", async ()
   await createLoginRouteHandler(busy.ctx)({ method: "POST" }, busyResponse.response, OWNER_PEER)
   assert.equal(busyResponse.state.status, 409)
   assert.equal(JSON.parse(busyResponse.state.body).reason, "busy")
+  assert.deepEqual(busy.cancels, [], "a refused second start does not cancel the running flow")
 
   const slow = makeContext()
   slow.ctx.authorization.begin = () => new Promise((resolve) => setTimeout(() => resolve({ status: "cancelled" }), 50))
@@ -499,6 +751,95 @@ test("the login route reports a busy flow and times out with a cancel", async ()
   await createLoginRouteHandler(slow.ctx, { timeoutMs: 5 })({ method: "POST" }, slowResponse.response, OWNER_PEER)
   assert.equal(slowResponse.state.status, 504)
   assert.deepEqual(slow.cancels, ["llm-pi-ai/meta"])
+})
+
+test("a seam-level concurrent refusal is reported as busy instead of a failure", async () => {
+  const context = makeContext()
+  context.ctx.authorization.begin = async () => {
+    throw new Error('an authorization attempt for "llm-pi-ai/meta" is already running')
+  }
+  const { response, state } = makeResponse()
+  await createLoginRouteHandler(context.ctx)({ method: "POST" }, response, OWNER_PEER)
+  assert.equal(state.status, 409)
+  assert.equal(JSON.parse(state.body).reason, "busy")
+  assert.deepEqual(context.cancels, [])
+})
+
+test("a notice timeout keeps its failure message after the cancelled attempt settles", async () => {
+  const state = createSignInState()
+  const context = makeContext()
+  context.ctx.authorization.begin = () =>
+    new Promise((resolve) => setTimeout(() => resolve({ status: "cancelled" }), 40))
+  const outcome = await startSignIn(context.ctx, { state, timeoutMs: 2, openBrowser: () => false })
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.reason, "timeout")
+  assert.equal(state.get().state, "failed")
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(state.get().state, "failed")
+  assert.match(state.get().text ?? "", /did not answer in time/)
+})
+
+test("a sign-in that settles while its notice is handled does not stay pending", async () => {
+  const cancelledState = createSignInState()
+  const cancelled = makeContext()
+  cancelled.ctx.authorization.begin = async (request) => {
+    request.interaction.notify(NEUTRAL_NOTICE)
+    return { status: "cancelled" }
+  }
+  const cancelledOutcome = await startSignIn(cancelled.ctx, {
+    state: cancelledState,
+    openBrowser: () => false,
+  })
+  assert.equal(cancelledOutcome.ok, false)
+  assert.equal(cancelledState.get().state, "cancelled")
+
+  const authorizedState = createSignInState()
+  const authorized = makeContext()
+  const opened = []
+  authorized.ctx.authorization.begin = async (request) => {
+    request.interaction.notify(NEUTRAL_NOTICE)
+    return { status: "authorized" }
+  }
+  const authorizedOutcome = await startSignIn(authorized.ctx, {
+    state: authorizedState,
+    openBrowser: (url) => {
+      opened.push(url)
+      return true
+    },
+  })
+  assert.equal(authorizedOutcome.ok, true)
+  assert.match(authorizedOutcome.text, /signed in/i)
+  assert.equal(authorizedState.get().state, "authorized")
+  assert.deepEqual(opened, [], "an already authorized sign-in needs no browser hand-off")
+})
+
+test("a reloaded pending status keeps the device code and its Meta URL", async () => {
+  let release
+  const hold = new Promise((resolve) => { release = resolve })
+  const started = makeContext()
+  started.ctx.authorization.begin = async (request) => {
+    request.interaction.notify(NEUTRAL_NOTICE)
+    await hold
+    return { status: "cancelled" }
+  }
+  const state = createSignInState()
+  const outcome = await startSignIn(started.ctx, { state, openBrowser: () => false })
+  assert.equal(outcome.ok, true)
+  assert.equal(state.get().url, NEUTRAL_NOTICE.url + "?code=ABCD-EFGH")
+
+  const pending = makeContext({ inFlight: true })
+  const response = makeResponse()
+  await createStatusRouteHandler(pending.ctx, { state, credentials: () => pending.credentials })(
+    { method: "GET" },
+    response.response,
+    OWNER_PEER,
+  )
+  const body = JSON.parse(response.state.body)
+  assert.equal(body.state, "pending")
+  assert.equal(body.code, "ABCD-EFGH")
+  assert.equal(body.url, NEUTRAL_NOTICE.url + "?code=ABCD-EFGH")
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
 test("the status route reports authorized, pending, failed, and idle", async () => {
@@ -562,6 +903,11 @@ test("the sign-in and status routes reject non-owner and anonymous peers", async
   assert.equal(JSON.parse(deniedLogin.state.body).reason, "owner-only")
   assert.equal(started, false, "a non-owner never starts the device-code flow")
 
+  const deniedPage = makeResponse()
+  await createLoginRouteHandler(ctx)({ method: "GET" }, deniedPage.response, guest)
+  assert.equal(deniedPage.state.status, 403, "the sign-in page is owner-only too")
+  assert.equal(started, false)
+
   const deniedStatus = makeResponse()
   await createStatusRouteHandler(ctx, { credentials: () => ctx.credentials })(
     { method: "GET" }, deniedStatus.response, guest,
@@ -585,8 +931,15 @@ test("model entries mirror the catalog for Spark and use family defaults otherwi
   assert.equal(spark13.reasoningEfforts.max, "max")
   assert.equal(museModelEntry("muse-spark-1.2").reasoningEfforts.max, undefined)
   const wonder = museModelEntry("muse-wonder-1.0")
-  assert.equal(wonder.name, "Muse Wonder 1.0")
-  assert.equal(wonder.reasoningEfforts.max, undefined)
+  assert.equal(wonder.name, "Muse Wonder")
+  assert.equal(wonder.reasoningEfforts.max, "max")
+  const ember = museModelEntry("muse-ember-1.0")
+  assert.equal(ember.name, "Muse Ember")
+  assert.equal(ember.maxTokens, 524_288)
+  assert.equal(ember.reasoningEfforts.max, "max")
+  assert.equal(museModelEntry("muse-ember-1.1").maxTokens, 524_288)
+  assert.equal(museModelEntry("muse-ember-1.1").reasoningEfforts.max, "max")
+  assert.equal(museModelEntry("muse-spark-1.3-contributor").reasoningEfforts.max, undefined)
 
   assert.equal(isChatModelId("muse-wonder-1.0"), true)
   assert.equal(isChatModelId("muse-image-1.0"), false)
@@ -600,7 +953,7 @@ test("the model sync writes the live chat catalog into the declared route", asyn
     credentials: () => makeCredentials(true, { access: "secret-key" }),
     fetchModelIds: async (access) => {
       assert.equal(access, "secret-key")
-      return ["muse-spark-1.3", "muse-wonder-1.0", "muse-image-1.0"]
+      return ["muse-spark-1.3", "muse-wonder-1.0", "muse-image-1.0", "muse-spark-1.3"]
     },
   })
   assert.equal(wrote, true)
@@ -610,7 +963,30 @@ test("the model sync writes the live chat catalog into the declared route", asyn
     profile.models.map((model) => model.id),
     ["muse-spark-1.3", "muse-wonder-1.0"],
   )
-  assert.equal(profile.displayName, "muse-code-oauth")
+  assert.equal(Object.hasOwn(profile, "displayName"), false)
+})
+
+test("the model sync keeps a display name the user edited", async () => {
+  const { settings, updates } = makeContext({
+    settingsRows: [
+      {
+        ns: "llm-pi-ai",
+        revision: 2,
+        value: {
+          providers: {
+            meta: { displayName: "My Muse", apiKeyEnv: CREDENTIAL_REFERENCE },
+          },
+        },
+      },
+    ],
+  })
+  const wrote = await syncMuseModels(settings, undefined, {
+    credentials: () => makeCredentials(true, { access: "secret-key" }),
+    fetchModelIds: async () => ["muse-spark-1.3"],
+  })
+  assert.equal(wrote, true)
+  assert.equal(Object.hasOwn(updates[0].patch.providers.meta, "displayName"), false)
+  assert.deepEqual(updates[0].patch.providers.meta.models.map((model) => model.id), ["muse-spark-1.3"])
 })
 
 test("the model sync leaves an existing models list alone and skips without a key", async () => {

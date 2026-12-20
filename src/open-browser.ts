@@ -21,6 +21,14 @@ type SpawnLike = typeof spawn
  */
 export function openExternal(url: string, spawnImpl: SpawnLike = spawn): boolean {
   if (!/^https?:\/\//i.test(url)) return false
+  // Control characters can split a URL at the platform opener even without a
+  // shell; a host is required so a bare "https://" never reaches it.
+  if (/[\u0000-\u001f\u007f]/.test(url)) return false
+  try {
+    if (new URL(url).hostname.length === 0) return false
+  } catch {
+    return false
+  }
   const [command, args] = openerCommand(url)
   try {
     const child = spawnImpl(command, args, { detached: true, stdio: "ignore", windowsHide: true })

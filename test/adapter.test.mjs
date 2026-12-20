@@ -128,8 +128,30 @@ test("the SSE restorer restores names everywhere and repairs empty arguments", (
   assert.match(out, /"arguments":"\{\\"command\\":\\"ls\\"\}"/)
 })
 
+test("the SSE restorer relays malformed, comment and unknown lines untouched", () => {
+  const restorer = new SseRestorer(new Map([["client_bash", "bash"]]))
+  assert.equal(restorer.feed("data: {broken"), "data: {broken")
+  assert.equal(restorer.feed("data: [DONE]"), "data: [DONE]")
+  assert.equal(restorer.feed("event: response.output_text.delta"), "event: response.output_text.delta")
+  assert.equal(restorer.feed(": keep-alive"), ": keep-alive")
+  const text = 'data: {"type":"response.output_text.delta","delta":"hi"}'
+  assert.equal(restorer.feed(text), text)
+})
+
+test("usage and reasoning SSE events pass through unchanged", () => {
+  const restorer = new SseRestorer(new Map())
+  for (const line of [
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":5},"output":[{"type":"reasoning","id":"rs_1","encrypted_content":"x"}]}}',
+    'data: {"type":"response.reasoning_summary_text.delta","delta":"Think"}',
+    'data: {"type":"response.output_text.delta","delta":"Hello"}',
+  ]) {
+    assert.equal(restorer.feed(line), line)
+  }
+})
+
 test("the JSON response transform restores names and leaves other items alone", () => {
   const body = {
+    tools: [tool("client_bash", { description: "Runs a command." })],
     output: [
       { type: "reasoning", id: "rs_1", encrypted_content: "x" },
       { type: "function_call", id: "fc_1", name: "client_bash", arguments: '{"command":"ls"}' },
@@ -137,6 +159,7 @@ test("the JSON response transform restores names and leaves other items alone", 
     ],
   }
   const out = transformResponseBody(body, new Map([["client_bash", "bash"]]))
+  assert.equal(out.tools[0].name, "bash", "the tools echo is restored too")
   assert.equal(out.output[1].name, "bash")
   assert.equal(out.output[0].encrypted_content, "x")
 })
@@ -225,6 +248,31 @@ test("non-streaming JSON answers are restored and other paths are relayed", asyn
   }
 })
 
+test("a malformed or truncated SSE line is relayed unchanged", async () => {
+  const upstream = await fakeUpstream((request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" })
+    response.write('data: {"type":"response.output_text.delta","delta":"hi"}\n\n')
+    response.write('data: {"type":"response.output_text.delta",\n')
+    response.end('data: {"type":"response.output_text.delta","delta":"tail"}')
+  })
+  const adapter = await startMuseCodeAdapter({ upstream: upstream.origin, ports: [0] })
+  try {
+    const res = await fetch(`${adapter.baseUrl}/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "muse-spark-1.3", stream: true }),
+    })
+    assert.equal(res.status, 200)
+    const text = await res.text()
+    assert.match(text, /"delta":"hi"/)
+    assert.match(text, /"type":"response\.output_text\.delta",\n/)
+    assert.match(text, /"delta":"tail"\}$/, "the final line without a newline is still relayed")
+  } finally {
+    await adapter.close()
+    await upstream.close()
+  }
+})
+
 test("a gate refusal retries once with every tool aliased", async () => {
   const bodies = []
   const upstream = await fakeUpstream((request, response, body) => {
@@ -260,6 +308,74 @@ test("a gate refusal retries once with every tool aliased", async () => {
       bodies[1].tools.map((entry) => entry.name),
       ["client_future_muse_tool", "client_get_weather"],
     )
+  } finally {
+    await adapter.close()
+    await upstream.close()
+  }
+})
+
+test("a non-attestation 403 is relayed without a retry, including 429 and 500", async () => {
+  let hits = 0
+  const upstream = await fakeUpstream((request, response) => {
+    hits += 1
+    const status = Number(new URL(request.url, "http://adapter.test").searchParams.get("status") ?? 403)
+    response.writeHead(status, { "content-type": "application/json" })
+    response.end(JSON.stringify({ error: { code: "not_the_gate", message: "relayed" } }))
+  })
+  const adapter = await startMuseCodeAdapter({ upstream: upstream.origin, ports: [0] })
+  try {
+    const base = { method: "POST", headers: { authorization: "Bearer test", "content-type": "application/json" } }
+    const forbidden = await fetch(`${adapter.baseUrl}/responses`, {
+      ...base,
+      body: JSON.stringify({ model: "muse-spark-1.3", tools: [tool("bash")] }),
+    })
+    assert.equal(forbidden.status, 403)
+    assert.deepEqual(await forbidden.json(), { error: { code: "not_the_gate", message: "relayed" } })
+    assert.equal(hits, 1, "a 403 without the gate code is not retried")
+
+    for (const status of [429, 500]) {
+      const response = await fetch(`${adapter.baseUrl}/responses?status=${String(status)}`, {
+        ...base,
+        body: JSON.stringify({ model: "muse-spark-1.3", tools: [tool("bash")] }),
+      })
+      assert.equal(response.status, status)
+      assert.deepEqual(await response.json(), { error: { code: "not_the_gate", message: "relayed" } })
+    }
+    assert.equal(hits, 3)
+  } finally {
+    await adapter.close()
+    await upstream.close()
+  }
+})
+
+test("aborting the caller cancels the upstream request", async () => {
+  let hits = 0
+  let upstreamClosed
+  const closed = new Promise((resolve) => { upstreamClosed = resolve })
+  const upstream = await fakeUpstream((request, response) => {
+    hits += 1
+    response.on("close", () => upstreamClosed())
+  })
+  const adapter = await startMuseCodeAdapter({ upstream: upstream.origin, ports: [0] })
+  try {
+    const controller = new AbortController()
+    const pending = fetch(`${adapter.baseUrl}/responses`, {
+      method: "POST",
+      headers: { authorization: "Bearer test", "content-type": "application/json" },
+      body: JSON.stringify({ model: "muse-spark-1.3", stream: true }),
+      signal: controller.signal,
+    })
+    for (let i = 0; i < 100 && hits === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.equal(hits, 1)
+    controller.abort()
+    await assert.rejects(pending)
+    const outcome = await Promise.race([
+      closed.then(() => "closed"),
+      new Promise((resolve) => setTimeout(() => resolve("open"), 1_000)),
+    ])
+    assert.equal(outcome, "closed")
   } finally {
     await adapter.close()
     await upstream.close()

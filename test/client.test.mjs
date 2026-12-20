@@ -320,6 +320,97 @@ test("the page starts the sign-in and shows the code while waiting", async () =>
   }
 })
 
+test("a busy start follows the running sign-in instead of failing", async () => {
+  const { module } = await loadClient()
+  const harness = createHarness()
+  globalThis.location = { origin: "http://127.0.0.1:49806", protocol: "http:" }
+  const metaUrl = "https://auth.meta.com/oauth/device/?code=ABCD-EFGH"
+  const original = globalThis.fetch
+  const calls = []
+  let statusCalls = 0
+  globalThis.fetch = async (url) => {
+    calls.push(String(url))
+    if (String(url).endsWith("/muse-code/login")) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          reason: "busy",
+          text: "A Muse Code sign-in is already running. Approve it in the browser, then retry.",
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      )
+    }
+    statusCalls += 1
+    const body = statusCalls === 1
+      ? { state: "idle" }
+      : { state: "pending", text: "Confirm the code ABCD-EFGH there.", code: "ABCD-EFGH", url: metaUrl }
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  }
+  try {
+    const { registration } = applyPlugin(module, harness.react)
+    harness.render(registration.component)
+    await tick()
+    const trigger = findButton(harness.render(registration.component), "Sign in with Meta")
+    assert.ok(trigger)
+    await trigger.props.onClick()
+    await tick()
+    await tick()
+    await tick()
+    const tree = harness.render(registration.component)
+    const text = textOf(tree)
+    assert.match(text, /Waiting for Meta/)
+    assert.match(text, /ABCD-EFGH/)
+    assert.doesNotMatch(text, /Sign-in failed/)
+    assert.equal(findButton(tree, "Sign in with Meta"), undefined)
+    assert.ok(calls.some((url) => url.endsWith("/muse-code/login")))
+  } finally {
+    globalThis.fetch = original
+    harness.cleanup()
+    delete globalThis.location
+  }
+})
+
+test("a reloaded pending status restores the code and the Meta page link", async () => {
+  const { module } = await loadClient()
+  const harness = createHarness()
+  globalThis.__DSH_TRANSPORT__ = { streamBaseUrl: "http://127.0.0.1:49806" }
+  const metaUrl = "https://auth.meta.com/oauth/device/?code=ABCD-EFGH"
+  const fetch = stubFetch([
+    [
+      "/muse-code/status",
+      {
+        body: {
+          state: "pending",
+          text: "Muse Code sign-in started. Confirm the code ABCD-EFGH there.",
+          code: "ABCD-EFGH",
+          url: metaUrl,
+        },
+      },
+    ],
+  ])
+  try {
+    const { registration } = applyPlugin(module, harness.react)
+    harness.render(registration.component)
+    await tick()
+    await tick()
+    const tree = harness.render(registration.component)
+    const text = textOf(tree)
+    assert.match(text, /Waiting for Meta/)
+    assert.match(text, /ABCD-EFGH/)
+    assert.match(text, /Muse Code sign-in started\./)
+    const metaLink = findBy(tree, (element) => element.type === "a" && element.props.href === metaUrl)
+    assert.ok(metaLink, "the reloaded page keeps the Meta link from the status payload")
+    assert.match(textOf(metaLink), /Open Meta page/)
+  } finally {
+    fetch.restore()
+    harness.cleanup()
+    delete globalThis.__DSH_TRANSPORT__
+  }
+})
+
 test("the page reports a failed sign-in with an error notice", async () => {
   const { module } = await loadClient()
   const harness = createHarness()
@@ -345,6 +436,67 @@ test("the page reports a failed sign-in with an error notice", async () => {
     fetch.restore()
     harness.cleanup()
     delete globalThis.__DSH_TRANSPORT__
+  }
+})
+
+test("the Desktop page sends document-relative requests through its app protocol", async () => {
+  const { module } = await loadClient()
+  const harness = createHarness()
+  globalThis.location = { origin: "dsh-app://app", protocol: "dsh-app:" }
+  globalThis.__DSH_TRANSPORT__ = { streamBaseUrl: "http://127.0.0.1:49806" }
+  const fetch = stubFetch([
+    ["/muse-code/status", { body: { state: "idle" } }],
+    [
+      "/muse-code/login",
+      {
+        body: {
+          ok: true,
+          text: "Muse Code sign-in started. Confirm the code ABCD-EFGH there.",
+          code: "ABCD-EFGH",
+          url: "https://auth.meta.com/oauth/device/?code=ABCD-EFGH",
+          opened: true,
+        },
+      },
+    ],
+  ])
+  try {
+    const { registration } = applyPlugin(module, harness.react)
+    harness.render(registration.component)
+    await tick()
+    await tick()
+    assert.equal(fetch.calls[0].url, "/muse-code/status")
+    const trigger = findButton(harness.render(registration.component), "Sign in with Meta")
+    assert.ok(trigger)
+    await trigger.props.onClick()
+    await tick()
+    await tick()
+    assert.equal(fetch.calls[1].url, "/muse-code/login")
+    assert.equal(fetch.calls[1].init?.method, "POST")
+  } finally {
+    fetch.restore()
+    harness.cleanup()
+    delete globalThis.location
+    delete globalThis.__DSH_TRANSPORT__
+  }
+})
+
+test("a served Web page uses its own HTTP origin for the sign-in routes", async () => {
+  const { module } = await loadClient()
+  const harness = createHarness()
+  globalThis.location = { origin: "http://127.0.0.1:49806", protocol: "http:" }
+  const fetch = stubFetch([
+    ["/muse-code/status", { body: { state: "authorized", text: "Muse Code is signed in." } }],
+  ])
+  try {
+    const { registration } = applyPlugin(module, harness.react)
+    harness.render(registration.component)
+    await tick()
+    await tick()
+    assert.equal(fetch.calls[0].url, "http://127.0.0.1:49806/muse-code/status")
+  } finally {
+    fetch.restore()
+    harness.cleanup()
+    delete globalThis.location
   }
 })
 

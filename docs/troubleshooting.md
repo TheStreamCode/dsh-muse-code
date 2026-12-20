@@ -20,6 +20,14 @@ approval was declined. Start the sign-in again (**Sign in with Meta** on the
 Muse Code OAuth page, or `/muse-login`) and approve the new code before it
 expires.
 
+## The local wire adapter is disabled or unavailable
+
+`MUSE_CODE_ADAPTER=off` keeps the loopback proxy in place but relays requests
+unchanged, so it is only a diagnostic switch. If the adapter cannot bind a
+loopback port, DSH logs the failure and the plugin restores the route's direct
+`https://api.meta.ai/v1` endpoint. Unset the variable (or free the port) and
+restart DSH to use the adapter again.
+
 ## The credential dot stays red after signing in
 
 The route's credential reference is a copy of the record's minted key; the

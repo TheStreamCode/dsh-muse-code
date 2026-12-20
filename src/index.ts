@@ -70,6 +70,8 @@ const NOTICE_TIMEOUT_MS = 20_000
 const RESULT_WAIT_MS = 120_000
 /** Live chat catalog of the Meta Model API. */
 const MODELS_URL = "https://api.meta.ai/v1/models"
+/** Direct Meta API base the provider catalog uses when the local adapter is unavailable. */
+const DIRECT_BASE_URL = "https://api.meta.ai/v1"
 const MODELS_TIMEOUT_MS = 8_000
 /** Endpoint families the Muse subscription also lists but DSH cannot chat with. */
 const NON_CHAT_PREFIXES = ["sam-", "muse-image-", "muse-voice-"]
@@ -77,13 +79,20 @@ const NON_CHAT_PREFIXES = ["sam-", "muse-image-", "muse-voice-"]
 const MUSE_CONTEXT_WINDOW = 1_048_576
 const MUSE_MAX_OUTPUT_TOKENS = 131_072
 
-/** The five Muse Spark rows the shipped pi-ai catalog describes, with fidelity. */
-const SPARK_MODELS: Record<string, { name: string; max: boolean }> = {
-  "muse-spark-1.1": { name: "Muse Spark 1.1", max: false },
-  "muse-spark-1.2": { name: "Muse Spark 1.2", max: false },
-  "muse-spark-1.2-contributor": { name: "Muse Spark 1.2 Contributor", max: false },
-  "muse-spark-1.3": { name: "Muse Spark 1.3", max: true },
-  "muse-spark-1.3-contributor": { name: "Muse Spark 1.3 Contributor", max: false },
+/**
+ * The rows the installed DSH 0.3.0-rc.4 pi-ai catalog describes for `meta`,
+ * with the fidelity the live sync must not downgrade: display name, output
+ * cap and the optional `max` reasoning effort.
+ */
+const SHIPPED_MUSE_MODELS: Record<string, { name: string; maxTokens: number; max: boolean }> = {
+  "muse-ember-1.0": { name: "Muse Ember", maxTokens: 524_288, max: true },
+  "muse-ember-1.1": { name: "Muse Ember 1.1", maxTokens: 524_288, max: true },
+  "muse-spark-1.1": { name: "Muse Spark 1.1", maxTokens: 131_072, max: false },
+  "muse-spark-1.2": { name: "Muse Spark 1.2", maxTokens: 131_072, max: false },
+  "muse-spark-1.2-contributor": { name: "Muse Spark 1.2 Contributor", maxTokens: 131_072, max: false },
+  "muse-spark-1.3": { name: "Muse Spark 1.3", maxTokens: 131_072, max: true },
+  "muse-spark-1.3-contributor": { name: "Muse Spark 1.3 Contributor", maxTokens: 131_072, max: false },
+  "muse-wonder-1.0": { name: "Muse Wonder", maxTokens: 131_072, max: true },
 }
 
 type Logger = {
@@ -93,7 +102,10 @@ type Logger = {
 }
 
 /** Starts the wire adapter; tests inject a stub instead of binding a port. */
-export type AdapterFactory = () => Promise<Pick<RunningAdapter, "baseUrl" | "close">>
+export type AdapterFactory = (options: {
+  log?: (message: string) => void
+  passthrough?: boolean
+}) => Promise<Pick<RunningAdapter, "baseUrl" | "close">>
 
 type CommandResult = { kind: "success"; text?: string } | { kind: "error"; text: string }
 
@@ -224,6 +236,8 @@ export type SignInSnapshot = {
   state: "idle" | "pending" | "authorized" | "failed" | "cancelled"
   text?: string
   code?: string
+  /** Verification page the pending code belongs to, so a reload keeps the link. */
+  url?: string
   at: number
 }
 
@@ -278,17 +292,23 @@ type SignInOutcome =
  * @param ctx - Host plugin context.
  * @param overrides - Test seam: replace the local request adapter.
  */
-export function apply(ctx: HostContext, overrides: { adapter?: AdapterFactory } = {}): void {
+export function apply(
+  ctx: HostContext,
+  overrides: { adapter?: AdapterFactory; env?: Record<string, string | undefined> } = {},
+): void {
   const state = createSignInState()
   let credentialsFace: CredentialsFace | undefined
   const options: SignInOptions = { state, credentials: () => credentialsFace }
+  const env = overrides.env ?? process.env
+  const passthrough = (env.MUSE_CODE_ADAPTER ?? "").trim().toLowerCase() === "off"
 
   // Meta's gate refuses subscription requests whose tool declarations collide
   // with its builtin names; the adapter aliases those names on the wire. The
   // route below points at it, so every inference request goes through.
-  const adapterReady = (overrides.adapter ?? (() => startMuseCodeAdapter({
+  const adapterReady = (overrides.adapter ?? startMuseCodeAdapter)({
     log: (message: string) => ctx.logger?.debug?.(message),
-  })))().catch((error: unknown) => {
+    passthrough,
+  }).catch((error: unknown) => {
     warn(ctx.logger, "dsh-muse-code: could not start the local request adapter", error)
     return undefined
   })
@@ -499,10 +519,11 @@ export function createLoginRouteHandler(
       return
     }
     if (request.method === "GET") {
-      // A plain navigation: this tab is the browser, so the flow need not open
-      // another one. The page itself polls the status route.
-      const outcome = await startSignIn(ctx, { ...options, openBrowser: () => false })
-      sendHtml(response, signInPage(outcome))
+      // A navigation must not start a device flow: browsers prefetch links,
+      // and two open pages would race two attempts for the same credential.
+      // The page offers an explicit start button and adopts a flow that is
+      // already running from another surface.
+      sendHtml(response, signInPage())
       return
     }
     if (request.method !== "POST") {
@@ -567,6 +588,7 @@ export function createStatusRouteHandler(
         state: "pending",
         ...(snapshot?.text === undefined ? {} : { text: snapshot.text }),
         ...(snapshot?.code === undefined ? {} : { code: snapshot.code }),
+        ...(snapshot?.url === undefined ? {} : { url: snapshot.url }),
       })
       return
     }
@@ -635,21 +657,32 @@ export async function startSignIn(ctx: HostContext, options: SignInOptions = {})
   options.onAttempt?.(attempt)
   // The attempt outlives the request that started it: Meta approval arrives
   // later and the seam stores the credential then.
+  let timedOut = false
+  let settlement: { kind: "settled"; status: string } | { kind: "failed"; failure: unknown } | undefined
   attempt.then(
     (outcome) => {
-      options.state?.set({
-        state: outcome.status === "authorized" ? "authorized" : "cancelled",
-        text:
-          outcome.status === "authorized"
-            ? "Muse Code is signed in."
-            : `Muse Code sign-in ended (${outcome.status}).`,
-        at: Date.now(),
-      })
+      settlement = { kind: "settled", status: outcome.status }
+      // A timeout already recorded its actionable failure. The cancellation it
+      // requested settles the attempt as `cancelled` a moment later; that must
+      // not replace the timeout message in the shared snapshot.
+      if (!timedOut) {
+        options.state?.set({
+          state: outcome.status === "authorized" ? "authorized" : "cancelled",
+          text:
+            outcome.status === "authorized"
+              ? "Muse Code is signed in."
+              : `Muse Code sign-in ended (${outcome.status}).`,
+          at: Date.now(),
+        })
+      }
       ctx.logger?.info?.(`dsh-muse-code: sign-in settled as ${outcome.status}`)
     },
     (failure: unknown) => {
-      const text = `Muse Code sign-in failed: ${messageOf(failure)}`
-      options.state?.set({ state: "failed", text, at: Date.now() })
+      settlement = { kind: "failed", failure }
+      if (!timedOut) {
+        const text = `Muse Code sign-in failed: ${messageOf(failure)}`
+        options.state?.set({ state: "failed", text, at: Date.now() })
+      }
       warn(ctx.logger, "dsh-muse-code: sign-in failed", failure)
     },
   )
@@ -664,10 +697,42 @@ export async function startSignIn(ctx: HostContext, options: SignInOptions = {})
     timer.handle = setTimeout(() => resolve({ kind: "timeout" }), timeoutMs)
     timer.handle.unref?.()
   })
+  const settledOutcome = (
+    settled: NonNullable<typeof settlement>,
+    instruction: SignInInstruction | undefined,
+  ): SignInOutcome => {
+    if (settled.kind === "failed") {
+      const text = messageOf(settled.failure)
+      if (/already running/i.test(text)) {
+        return fail("busy", "A Muse Code sign-in is already running. Approve it in the browser, then retry.")
+      }
+      return fail("failed", `Muse Code sign-in failed: ${text}`)
+    }
+    if (settled.status === "authorized") {
+      return {
+        ok: true,
+        opened: false,
+        text: "Muse Code is signed in. Model access depends on Meta's subscription policy.",
+        url: instruction?.completeUrl ?? "",
+        ...(instruction?.code === undefined ? {} : { code: instruction.code }),
+      }
+    }
+    return { ok: false, reason: "ended", text: `Muse Code sign-in ended (${settled.status}).` }
+  }
   try {
     const outcome = await Promise.race([announcedNotice, settled, timeout])
-    if (outcome.kind === "notice") return successOutcome(outcome.instruction, openBrowser, options.state)
+    if (outcome.kind === "notice") {
+      // The flow can settle in the same turn it announces the device code. If
+      // it already did, turning that into a fresh `pending` snapshot would
+      // leave the page waiting for a confirmation that will never come.
+      if (settlement === undefined) return successOutcome(outcome.instruction, openBrowser, options.state)
+      return settledOutcome(settlement, announced ?? outcome.instruction)
+    }
     if (outcome.kind === "timeout") {
+      // The attempt can settle between the timer firing and this branch. A
+      // committed sign-in must not be reported as a timeout.
+      if (settlement !== undefined) return settledOutcome(settlement, announced)
+      timedOut = true
       ctx.authorization.cancel?.(AUTH_KEY)
       return fail(
         "timeout",
@@ -675,17 +740,9 @@ export async function startSignIn(ctx: HostContext, options: SignInOptions = {})
       )
     }
     if (outcome.kind === "failed") {
-      const text = messageOf(outcome.failure)
-      if (/already running/i.test(text)) {
-        return fail("busy", "A Muse Code sign-in is already running. Approve it in the browser, then retry.")
-      }
-      return fail("failed", `Muse Code sign-in failed: ${text}`)
+      return settledOutcome({ kind: "failed", failure: outcome.failure }, announced)
     }
-    if (announced !== undefined) return successOutcome(announced, openBrowser, options.state)
-    if (outcome.outcome.status === "authorized") {
-      return fail("ended", "Muse Code sign-in finished without showing a code. Run /muse-login again if the models stay unavailable.")
-    }
-    return fail("ended", `Muse Code sign-in ended (${outcome.outcome.status}).`)
+    return settledOutcome(settlement ?? { kind: "settled", status: outcome.outcome.status }, announced)
   } finally {
     if (timer.handle !== undefined) clearTimeout(timer.handle)
   }
@@ -704,6 +761,7 @@ function successOutcome(
     state: "pending",
     text,
     ...(instruction.code === undefined ? {} : { code: instruction.code }),
+    url: instruction.completeUrl,
     at: Date.now(),
   })
   return {
@@ -777,7 +835,7 @@ export function readSignInNotice(notice: AuthorizationNotice): SignInInstruction
 export function formatSignInText(instruction: SignInInstruction, opened: boolean): string {
   const openPart = opened
     ? "A browser tab should have opened."
-    : "Open the sign-in page in your browser."
+    : `Open the sign-in page in your browser: ${instruction.completeUrl}`
   const codePart = instruction.code === undefined
     ? "Confirm the sign-in on Meta's page."
     : `Confirm the code ${instruction.code} there.`
@@ -833,7 +891,13 @@ export async function ensureMuseRoute(
       if (isRecord(profile)) {
         const patch: Record<string, unknown> = {}
         if (profile["apiKeyEnv"] === undefined) patch["apiKeyEnv"] = CREDENTIAL_REFERENCE
-        if (baseUrl !== undefined && profile["baseURL"] !== baseUrl) patch["baseURL"] = baseUrl
+        if (baseUrl !== undefined) {
+          if (profile["baseURL"] !== baseUrl) patch["baseURL"] = baseUrl
+        } else if (isLocalAdapterUrl(profile["baseURL"])) {
+          // The adapter could not bind on this boot. A stored loopback baseURL
+          // would point at a dead port, so restore the shipped direct endpoint.
+          patch["baseURL"] = DIRECT_BASE_URL
+        }
         // Installs that declared the route with an older build keep the stored
         // label. Rename only the label this bundle wrote; a custom name edited
         // by the user stays untouched.
@@ -842,8 +906,10 @@ export async function ensureMuseRoute(
           await settings.update(SETTINGS_NS, { providers: { [PROVIDER]: patch } }, row.revision)
           const renamed = patch["displayName"] !== undefined
           logger?.info?.(
-            patch["baseURL"] !== undefined
-              ? `dsh-muse-code: routed the ${PROVIDER} provider through the local request adapter`
+            patch["baseURL"] === DIRECT_BASE_URL
+              ? `dsh-muse-code: local request adapter unavailable; restored the direct ${PROVIDER} endpoint`
+              : patch["baseURL"] !== undefined
+                ? `dsh-muse-code: routed the ${PROVIDER} provider through the local request adapter`
               : renamed
                 ? `dsh-muse-code: renamed the ${PROVIDER} route to ${ROUTE_LABEL}`
                 : `dsh-muse-code: linked the ${PROVIDER} route to ${CREDENTIAL_REFERENCE}`,
@@ -863,10 +929,10 @@ export async function ensureMuseRoute(
  * Sync the account's live chat catalog into the declared route.
  *
  * Meta lists the subscription catalog behind the minted key and publishes no
- * static metadata, so the ids are turned into conservative DSH model entries:
- * the five Muse Spark rows keep the shipped catalog's fidelity, every other
- * chat id (Muse Wonder included) takes the family defaults. A route that
- * already declares its own `models` list is left untouched.
+ * static metadata, so the ids are turned into DSH model entries: rows the
+ * installed pi-ai catalog describes (Muse Ember, Muse Spark and Muse Wonder)
+ * keep that catalog's fidelity, every other chat id takes family defaults. A
+ * route that already declares its own `models` list is left untouched.
  *
  * @param settings - the Settings form service.
  * @param logger - optional plugin logger.
@@ -896,11 +962,11 @@ export async function syncMuseModels(
     logger?.debug?.("dsh-muse-code: live catalog unavailable; keeping the shipped pi-ai catalog")
     return false
   }
-  const models = ids.filter(isChatModelId).map(museModelEntry)
+  const models = [...new Set(ids)].filter(isChatModelId).map(museModelEntry)
   if (models.length === 0) return false
   await settings.update(
     SETTINGS_NS,
-    { providers: { [PROVIDER]: { displayName: ROUTE_LABEL, models } } },
+    { providers: { [PROVIDER]: { models } } },
     row.revision,
   )
   logger?.info?.(`dsh-muse-code: synced ${String(models.length)} Muse models from the account catalog`)
@@ -909,7 +975,7 @@ export async function syncMuseModels(
 
 /** Map one live model id to a conservative DSH pi-ai model entry. */
 export function museModelEntry(id: string): Record<string, unknown> {
-  const known = SPARK_MODELS[id]
+  const known = SHIPPED_MUSE_MODELS[id]
   const name = known?.name ?? prettifyModelName(id)
   const withMax = known?.max === true
   const reasoningEfforts: Record<string, string> = {
@@ -924,7 +990,7 @@ export function museModelEntry(id: string): Record<string, unknown> {
     id,
     name,
     contextWindow: MUSE_CONTEXT_WINDOW,
-    maxTokens: MUSE_MAX_OUTPUT_TOKENS,
+    maxTokens: known?.maxTokens ?? MUSE_MAX_OUTPUT_TOKENS,
     input: ["text", "image"],
     reasoningEfforts,
   }
@@ -956,7 +1022,11 @@ export async function fetchLiveModelIds(
 ): Promise<string[] | null> {
   try {
     const response = await fetch(MODELS_URL, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${accessKey}` },
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${accessKey}`,
+        "x-api-version": "1.0.0",
+      },
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) return null
@@ -1197,47 +1267,181 @@ function sendHtml(response: ServerResponse, html: string): void {
 }
 
 /**
- * The page a plain navigation to {@link LOGIN_ROUTE} receives: the code, a link
- * to Meta, and a poll of {@link STATUS_ROUTE} until the sign-in completes.
- * @param outcome - result of the sign-in attempt.
+ * The page a navigation to {@link LOGIN_ROUTE} receives.
+ *
+ * Loading it has no side effect: it reads {@link STATUS_ROUTE}, adopts a flow
+ * that is already running, and starts one only when the user presses the
+ * button. The page clears its poll timer on unload so a closed tab leaves no
+ * orphan timer behind.
+ *
  * @returns a self-contained HTML document.
  */
-export function signInPage(outcome: SignInOutcome): string {
+export function signInPage(): string {
   const title = "Muse Code sign-in"
-  if (!outcome.ok) {
-    return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>` +
-      `<body style="font-family:system-ui,sans-serif;padding:2rem;line-height:1.6;max-width:42rem">` +
-      `<h1 style="font-size:1.15rem">${escapeHtml(title)}</h1>` +
-      `<p>${escapeHtml(outcome.text)}</p>` +
-      `<p><a href="${LOGIN_ROUTE}">Try again</a></p></body></html>`
-  }
-  const codeBlock = outcome.code === undefined
-    ? ""
-    : `<p style="margin:1rem 0;font-size:1.5rem;letter-spacing:0.12em;font-family:ui-monospace,Consolas,monospace"><strong>${escapeHtml(outcome.code)}</strong></p>`
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>` +
+  return `<!doctype html><html><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>${title}</title></head>` +
     `<body style="font-family:system-ui,sans-serif;padding:2rem;line-height:1.6;max-width:42rem">` +
-    `<h1 style="font-size:1.15rem">${escapeHtml(title)}</h1>` +
-    `<p>Confirm this code on Meta's page:</p>${codeBlock}` +
-    `<p><a href="${escapeHtml(outcome.url)}" target="_blank" rel="noreferrer">Open the Meta sign-in page</a></p>` +
-    `<p id="status" style="color:#6b7280">Waiting for Meta to confirm…</p>` +
-    `<script>(function(){var el=document.getElementById('status');var tries=0;` +
-    `function poll(){if(tries++>150){el.textContent='Still waiting. You can close this page and retry from Settings > Muse Code OAuth.';return}` +
-    `fetch('${STATUS_ROUTE}',{headers:{accept:'application/json'}}).then(function(r){return r.json()})` +
-    `.then(function(s){if(!s){setTimeout(poll,2000);return}` +
-    `if(s.state==='authorized'){document.body.innerHTML='<h1 style="font-size:1.15rem">Muse Code</h1><p>Signed in. Model access depends on the Meta subscription policy.</p>';return}` +
-    `if(s.state==='failed'||s.state==='cancelled'){document.body.innerHTML='<h1 style="font-size:1.15rem">Muse Code</h1><p>'+String(s.text||'Sign-in did not complete.').replace(/[<>&]/g,'')+'</p>';return}` +
-    `el.textContent='Waiting for Meta to confirm…';setTimeout(poll,2000)})` +
-    `.catch(function(){setTimeout(poll,3000)})}poll()})()</script>` +
-    `</body></html>`
+    `<h1 style="font-size:1.15rem">${title}</h1>` +
+    `<p id="text" role="status">Checking the current sign-in…</p>` +
+    `<p id="code-row" hidden>Confirm this code on Meta's page: ` +
+    `<strong id="code" style="font-size:1.4rem;letter-spacing:0.12em;font-family:ui-monospace,Consolas,monospace"></strong></p>` +
+    `<p id="link-row" hidden><a id="link" target="_blank" rel="noreferrer">Open the Meta sign-in page</a></p>` +
+    `<p id="error" role="alert" hidden style="color:#b91c1c"></p>` +
+    `<p><button id="start" type="button" hidden style="font:inherit;padding:0.5rem 0.9rem">Start sign-in</button></p>` +
+    `<noscript><p>Enable JavaScript to start the sign-in from this page, or run ` +
+    `<code>/muse-login</code> in a chat.</p></noscript>` +
+    `<script>${SIGN_IN_PAGE_SCRIPT}</script></body></html>`
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-}
+/**
+ * Inline controller of {@link signInPage}. It is a plain string because the
+ * page is served as one document and the host build has no DOM types. Every
+ * dynamic value is written with `textContent`; the Meta link is accepted only
+ * for an `http(s)` URL.
+ */
+const SIGN_IN_PAGE_SCRIPT = `(function () {
+  var STATUS = ${JSON.stringify(STATUS_ROUTE)};
+  var LOGIN = ${JSON.stringify(LOGIN_ROUTE)};
+  var POLL_MS = 2000;
+  var MAX_POLLS = 150;
+  var byId = function (id) { return document.getElementById(id); };
+  var text = byId("text");
+  var codeRow = byId("code-row");
+  var code = byId("code");
+  var linkRow = byId("link-row");
+  var link = byId("link");
+  var error = byId("error");
+  var start = byId("start");
+  var timer;
+  var tries = 0;
+
+  function stop() {
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+  }
+  function showError(message) {
+    error.textContent = message;
+    error.hidden = false;
+  }
+  function clearError() {
+    error.textContent = "";
+    error.hidden = true;
+  }
+  function showStart(label) {
+    start.textContent = label;
+    start.hidden = false;
+    start.disabled = false;
+  }
+  function hideDetails() {
+    codeRow.hidden = true;
+    linkRow.hidden = true;
+    start.hidden = true;
+  }
+  function showPending(payload) {
+    clearError();
+    text.textContent = payload && payload.text ? payload.text : "Waiting for Meta to confirm…";
+    var pendingCode = payload && typeof payload.code === "string" ? payload.code : "";
+    code.textContent = pendingCode;
+    codeRow.hidden = pendingCode.length === 0;
+    var url = payload && typeof payload.url === "string" ? payload.url : "";
+    if (/^https?:\\/\\//i.test(url)) {
+      link.href = url;
+      linkRow.hidden = false;
+    } else {
+      link.removeAttribute("href");
+      linkRow.hidden = true;
+    }
+    start.hidden = true;
+    schedule();
+  }
+  function showAuthorized(payload) {
+    stop();
+    clearError();
+    hideDetails();
+    text.textContent = payload && payload.text
+      ? payload.text
+      : "Signed in. Model access depends on Meta's subscription policy.";
+    showStart("Sign in again");
+  }
+  function showFailed(payload) {
+    stop();
+    hideDetails();
+    text.textContent = "Sign-in did not complete.";
+    showError(payload && payload.text ? payload.text : "Sign-in did not complete.");
+    showStart("Try again");
+  }
+  function apply(payload) {
+    if (!payload || typeof payload.state !== "string") return;
+    if (payload.state === "authorized") return showAuthorized(payload);
+    if (payload.state === "pending") return showPending(payload);
+    if (payload.state === "failed" || payload.state === "cancelled") return showFailed(payload);
+    stop();
+    clearError();
+    hideDetails();
+    text.textContent = "Not signed in. Start the sign-in to connect your Muse Code subscription.";
+    showStart("Start sign-in");
+  }
+  function read() {
+    return fetch(STATUS, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      credentials: "same-origin"
+    }).then(function (response) {
+      if (!response.ok) throw new Error("status " + response.status);
+      return response.json();
+    }).then(apply);
+  }
+  function schedule() {
+    stop();
+    if (tries >= MAX_POLLS) {
+      text.textContent = "Still waiting. You can close this page and retry from Settings > Muse Code OAuth.";
+      return;
+    }
+    tries += 1;
+    timer = setTimeout(function () {
+      timer = undefined;
+      read().catch(function () { schedule(); });
+    }, POLL_MS);
+  }
+  function startFlow() {
+    stop();
+    tries = 0;
+    clearError();
+    start.disabled = true;
+    text.textContent = "Starting the sign-in…";
+    fetch(LOGIN, {
+      method: "POST",
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      credentials: "same-origin"
+    }).then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (payload) {
+        return { ok: response.ok, payload: payload };
+      });
+    }).then(function (result) {
+      var payload = result.payload;
+      if (result.ok && payload && payload.ok === true) { showPending(payload); return; }
+      if (payload && payload.reason === "busy") {
+        hideDetails();
+        clearError();
+        text.textContent = payload.text || "A Muse Code sign-in is already running. Waiting for Meta…";
+        read().catch(function () { showFailed(payload); });
+        return;
+      }
+      showFailed(payload);
+    }).catch(function () {
+      showFailed({ text: "Could not reach the Host. Run /muse-login in a chat instead." });
+    });
+  }
+
+  start.addEventListener("click", startFlow);
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("beforeunload", stop);
+  read().catch(function () {
+    text.textContent = "Could not read the sign-in status.";
+    showStart("Start sign-in");
+  });
+})()`
 
 function firstNonEmptyString(...values: Array<string | undefined>): string | undefined {
   for (const value of values) {
@@ -1248,6 +1452,20 @@ function firstNonEmptyString(...values: Array<string | undefined>): string | und
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** Whether a stored baseURL is a loopback endpoint this bundle's adapter mints. */
+function isLocalAdapterUrl(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  try {
+    const url = new URL(value)
+    return url.protocol === "http:"
+      && url.hostname === "127.0.0.1"
+      && url.pathname === "/v1"
+      && url.port.length > 0
+  } catch {
+    return false
+  }
 }
 
 function messageOf(failure: unknown): string {

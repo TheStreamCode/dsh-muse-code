@@ -20,7 +20,10 @@ type Logger = {
     debug?(message: string): void;
 };
 /** Starts the wire adapter; tests inject a stub instead of binding a port. */
-export type AdapterFactory = () => Promise<Pick<RunningAdapter, "baseUrl" | "close">>;
+export type AdapterFactory = (options: {
+    log?: (message: string) => void;
+    passthrough?: boolean;
+}) => Promise<Pick<RunningAdapter, "baseUrl" | "close">>;
 type CommandResult = {
     kind: "success";
     text?: string;
@@ -153,6 +156,8 @@ export type SignInSnapshot = {
     state: "idle" | "pending" | "authorized" | "failed" | "cancelled";
     text?: string;
     code?: string;
+    /** Verification page the pending code belongs to, so a reload keeps the link. */
+    url?: string;
     at: number;
 };
 /** Mutable snapshot shared by the command and the two Web routes. */
@@ -205,6 +210,7 @@ type SignInOutcome = {
  */
 export declare function apply(ctx: HostContext, overrides?: {
     adapter?: AdapterFactory;
+    env?: Record<string, string | undefined>;
 }): void;
 /** Preserve Meta's specific subscription refusal instead of classifying it as an invalid key. */
 export declare function explainClientRestriction(provider: string, chunks: AsyncIterable<ModelStreamChunk>): AsyncGenerator<ModelStreamChunk>;
@@ -285,10 +291,10 @@ export declare function ensureMuseRoute(settings: SettingsFace, logger?: Logger,
  * Sync the account's live chat catalog into the declared route.
  *
  * Meta lists the subscription catalog behind the minted key and publishes no
- * static metadata, so the ids are turned into conservative DSH model entries:
- * the five Muse Spark rows keep the shipped catalog's fidelity, every other
- * chat id (Muse Wonder included) takes the family defaults. A route that
- * already declares its own `models` list is left untouched.
+ * static metadata, so the ids are turned into DSH model entries: rows the
+ * installed pi-ai catalog describes (Muse Ember, Muse Spark and Muse Wonder)
+ * keep that catalog's fidelity, every other chat id takes family defaults. A
+ * route that already declares its own `models` list is left untouched.
  *
  * @param settings - the Settings form service.
  * @param logger - optional plugin logger.
@@ -369,10 +375,14 @@ export declare function refreshCredentialRecord(credentials: CredentialsFace, op
  */
 export declare function mintInferenceKey(identityToken: string, fetchImpl?: typeof fetch, timeoutMs?: number): Promise<string | undefined>;
 /**
- * The page a plain navigation to {@link LOGIN_ROUTE} receives: the code, a link
- * to Meta, and a poll of {@link STATUS_ROUTE} until the sign-in completes.
- * @param outcome - result of the sign-in attempt.
+ * The page a navigation to {@link LOGIN_ROUTE} receives.
+ *
+ * Loading it has no side effect: it reads {@link STATUS_ROUTE}, adopts a flow
+ * that is already running, and starts one only when the user presses the
+ * button. The page clears its poll timer on unload so a closed tab leaves no
+ * orphan timer behind.
+ *
  * @returns a self-contained HTML document.
  */
-export declare function signInPage(outcome: SignInOutcome): string;
+export declare function signInPage(): string;
 export {};

@@ -137,9 +137,10 @@ boot and keeps a display name edited by hand.
 - The bundle calls `GET /v1/models` on `api.meta.ai` to sync the catalog and
   `/muse-code/key` to refresh the key. DSH owns the sign-in and the credential
   store; verification happens on `https://auth.meta.com`.
-- The local sign-in routes and the wire adapter listen on loopback only and
-  transmit no credential. The adapter forwards `Authorization` unchanged and
-  never reads, stores, or logs credentials or bodies.
+- The sign-in routes are served by the Host's authenticated Web server and
+  accept only the owner principal; they send no cross-origin allow headers.
+  The wire adapter listens on loopback only. It forwards `Authorization`
+  unchanged and never reads, stores, or logs credentials or bodies.
 - To remove access, remove the bundle and the declared provider, and delete
   the `llm-pi-ai/meta` record while DSH is stopped.
 
@@ -158,10 +159,11 @@ provider, update DSH.
 
 ### The sign-in page cannot reach the Host
 
-Some Desktop and non-loopback deployments cannot reach the local Web route, and
-the Host opens the browser on a best-effort basis. Open the Meta page from the
-shown link, enter the code, and if the Muse Code OAuth page never flips to
-**Signed in**, run `/muse-login` in a chat instead; it waits for Meta's
+The Muse Code OAuth page calls the Host's `/muse-code` routes with same-origin,
+document-relative requests, including in Desktop through the `dsh-app://app`
+protocol carrier. If it still reports that it cannot reach the local Host, open
+the Meta page from the shown link, enter the code, and if the page never flips
+to **Signed in**, run `/muse-login` in a chat instead; it waits for Meta's
 confirmation itself.
 
 ### Meta rejects subscription requests from this client

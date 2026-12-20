@@ -335,6 +335,10 @@ export function transformResponseBody(
   body: JsonRecord,
   reverse: ReadonlyMap<string, string>,
 ): JsonRecord {
+  const tools = body["tools"]
+  if (Array.isArray(tools)) {
+    for (const item of tools) restoreItem(item, reverse)
+  }
   const output = body["output"]
   if (!Array.isArray(output)) return body
   for (const item of output) restoreItem(item, reverse)
@@ -378,6 +382,10 @@ function readBody(request: IncomingMessage): Promise<Buffer> {
     })
     request.on("end", () => resolve(Buffer.concat(chunks)))
     request.on("error", reject)
+    request.on("aborted", () => reject(new Error("request aborted")))
+    request.on("close", () => {
+      if (!request.complete) reject(new Error("request aborted"))
+    })
   })
 }
 
@@ -469,7 +477,26 @@ export async function startMuseCodeAdapter(options: AdapterOptions = {}): Promis
 
   const running = server
   running.on("request", (request: IncomingMessage, response: ServerResponse) => {
-    void handle(request, response).catch((error: unknown) => {
+    const abort = new AbortController()
+    const abortOnClose = (): void => {
+      if (!response.writableEnded) abort.abort()
+    }
+    response.once("close", abortOnClose)
+    request.once("aborted", abortOnClose)
+    request.once("close", () => {
+      if (!request.complete) abortOnClose()
+    })
+    void handle(request, response, abort.signal).then(() => {
+      response.off("close", abortOnClose)
+    }, (error: unknown) => {
+      response.off("close", abortOnClose)
+      // The caller withdrew its fetch (for example the user stopped a turn).
+      // Cancelling the upstream request is the whole response: there is
+      // nobody left to read an adapter error payload.
+      if (abort.signal.aborted) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return
+      }
       log(`muse-code adapter error: ${error instanceof Error ? error.message : String(error)}`)
       if (!response.headersSent) {
         response.writeHead(502, { "content-type": "application/json" })
@@ -484,7 +511,11 @@ export async function startMuseCodeAdapter(options: AdapterOptions = {}): Promis
     })
   })
 
-  async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  async function handle(
+    request: IncomingMessage,
+    response: ServerResponse,
+    signal: AbortSignal,
+  ): Promise<void> {
     const url = request.url ?? "/"
     const pathname = url.split("?", 1)[0] ?? "/"
     const method = request.method ?? "GET"
@@ -513,6 +544,7 @@ export async function startMuseCodeAdapter(options: AdapterOptions = {}): Promis
       method,
       headers: upstreamHeaders(request),
       ...(method === "POST" ? { body: payload } : {}),
+      signal,
     })
 
     let upstreamResponse = await send(body)

@@ -330,14 +330,26 @@ function stopPolling() {
   }
 }
 
-/** Loopback origin of the Host that owns this page, when it is discoverable. */
-function hostOrigin() {
+/**
+ * Base for the Host's HTTP routes, or undefined when this page cannot reach it.
+ *
+ * A served Web page calls its own origin. The Desktop page is served from
+ * `dsh-app://app` and reaches the Host through the app protocol handler, which
+ * attaches the session cookie: its requests must stay document-relative.
+ * `__DSH_TRANSPORT__.streamBaseUrl` is the WebSocket origin only; an absolute
+ * HTTP fetch to it is cross-origin, fails the Host origin fence, and carries
+ * no authentication cookie.
+ */
+function hostBase() {
+  const location = globalThis.location
+  if (location && typeof location.origin === "string" && /^https?:\/\//i.test(location.origin)) {
+    return location.origin.replace(/\/+$/, "")
+  }
   const transport = globalThis.__DSH_TRANSPORT__
-  const base = transport && typeof transport.streamBaseUrl === "string" ? transport.streamBaseUrl : ""
-  if (/^https?:\/\//i.test(base)) return base.replace(/\/+$/, "")
-  const origin = globalThis.location && globalThis.location.origin
-  if (typeof origin === "string" && /^https?:\/\//i.test(origin)) return origin.replace(/\/+$/, "")
-  return ""
+  if (transport && typeof transport.streamBaseUrl === "string" && /^https?:\/\//i.test(transport.streamBaseUrl)) {
+    return ""
+  }
+  return undefined
 }
 
 async function getJson(url, init) {
@@ -395,9 +407,9 @@ loader?.load({
     }
 
     function MuseCodeSection() {
-      const origin = hostOrigin()
+      const base = hostBase()
       const [state, setState] = React.useState({
-        phase: origin.length === 0 ? "idle" : "checking",
+        phase: base === undefined ? "idle" : "checking",
         text: "",
         code: "",
         metaUrl: "",
@@ -423,7 +435,9 @@ loader?.load({
             return {
               ...previous,
               phase: "pending",
+              text: typeof payload.text === "string" ? payload.text : previous.text,
               code: typeof payload.code === "string" ? payload.code : previous.code,
+              metaUrl: typeof payload.url === "string" ? payload.url : previous.metaUrl,
             }
           })
           pollStatus()
@@ -448,13 +462,13 @@ loader?.load({
       }
 
       function pollStatus() {
-        if (origin.length === 0) return
+        if (base === undefined) return
         if (pollState.timer !== undefined) return
         if (pollState.tries >= POLL_ATTEMPTS) return
         pollState.tries += 1
         pollState.timer = setTimeout(function () {
           pollState.timer = undefined
-          getJson(origin + STATUS_ROUTE).then(
+          getJson(base + STATUS_ROUTE).then(
             function (response) {
               applyStatus(response.payload)
             },
@@ -469,8 +483,8 @@ loader?.load({
       }
 
       function refreshStatus() {
-        if (origin.length === 0) return
-        getJson(origin + STATUS_ROUTE).then(
+        if (base === undefined) return
+        getJson(base + STATUS_ROUTE).then(
           function (response) {
             applyStatus(response.payload)
           },
@@ -489,7 +503,7 @@ loader?.load({
             stopPolling()
           }
         },
-        [origin],
+        [base],
       )
 
       async function startSignIn() {
@@ -499,7 +513,7 @@ loader?.load({
           return { ...previous, phase: "starting", text: "", code: "", metaUrl: "" }
         })
         try {
-          const response = await getJson(origin + LOGIN_ROUTE, { method: "POST" })
+          const response = await getJson(base + LOGIN_ROUTE, { method: "POST" })
           const payload = response.payload
           if (payload && payload.ok === true) {
             setState(function (previous) {
@@ -511,6 +525,25 @@ loader?.load({
                 metaUrl: typeof payload.url === "string" ? payload.url : "",
               }
             })
+            pollStatus()
+            return
+          }
+          // Another surface (or an earlier tab) owns the running attempt. The
+          // start was refused, not failed: follow that flow instead of
+          // painting a red state over a sign-in that is still waiting.
+          if (payload && payload.reason === "busy") {
+            setState(function (previous) {
+              return {
+                ...previous,
+                phase: "pending",
+                text:
+                  (typeof payload.text === "string" && payload.text) ||
+                  "A Muse Code sign-in is already running. Waiting for Meta…",
+                code: "",
+                metaUrl: "",
+              }
+            })
+            refreshStatus()
             pollStatus()
             return
           }
@@ -539,7 +572,8 @@ loader?.load({
       const view = statusView(state.phase)
       const signedIn = state.phase === "authorized"
       const pending = state.phase === "pending" || state.phase === "starting"
-      const showActions = origin.length > 0 && state.phase !== "checking"
+      const reachable = base !== undefined
+      const showActions = reachable && state.phase !== "checking"
       // While a sign-in is pending the primary control would only duplicate the
       // Meta hand-off, so the page keeps the "Open Meta page" link alone.
       const showPrimary = showActions && !pending
@@ -547,8 +581,8 @@ loader?.load({
       const secondaryHref =
         pending && state.metaUrl.length > 0
           ? state.metaUrl
-          : origin.length > 0
-            ? origin + LOGIN_ROUTE
+          : reachable
+            ? base + LOGIN_ROUTE
             : ""
 
       const cardChildren = [
@@ -619,7 +653,7 @@ loader?.load({
               ),
             )
           : null,
-        origin.length === 0
+        !reachable
           ? h(
               "p",
               { key: "fallback", className: "mso-notice", "data-tone": "warning", role: "status" },

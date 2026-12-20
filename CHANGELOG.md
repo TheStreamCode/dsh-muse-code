@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The Muse Code OAuth settings page now calls its Host routes with document-relative
+  requests, so Desktop's `dsh-app://app` protocol handler attaches the session cookie and
+  the Host origin fence accepts the request. Served Web pages keep their own origin.
+- Opening `GET /muse-code/login` no longer starts a device flow on load. The page adopts
+  a sign-in that is already running or waits for an explicit **Start sign-in**, so a
+  prefetch, reload or second tab cannot race a second attempt; a refused second start
+  reports `busy` without cancelling the first.
+- A reloaded pending sign-in keeps the device code and the Meta verification link; a
+  sign-in that settles while its notice is handled no longer stays "Waiting for Meta…",
+  and a notice timeout keeps its failure message.
+- `MUSE_CODE_ADAPTER=off` now reaches the local adapter, so the loopback proxy stays in
+  place while the wire reshuffling is disabled.
+- When the local adapter cannot bind a loopback port, a stored loopback `baseURL` is
+  replaced with the direct Meta endpoint instead of pointing at a dead port.
+- Live catalog sync preserves the installed pi-ai catalog's display names, output
+  limits and `max` reasoning effort for Muse Ember, Muse Spark and Muse Wonder, and no
+  longer overwrites a display name edited by hand.
+- Aborting a request now cancels the adapter's upstream request instead of leaving it
+  running after the caller has gone.
+- `/muse-login` now includes the verification URL when it cannot open a browser,
+  instead of only telling the user to open the page.
+- Non-streaming responses also restore aliased tool names in the response's `tools`
+  echo, matching the streaming path.
+
 ## [0.4.2] - 2026-12-19
 
 ### Added

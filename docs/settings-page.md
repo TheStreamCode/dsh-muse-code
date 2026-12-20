@@ -20,14 +20,22 @@ code, and the Meta page link without a page reload.
 
 The pending state hides the primary button on purpose: the only useful action
 while Meta waits for confirmation is opening the verification page. The
-**Open Meta page** link points at the URL returned by the login request; when
-the page was reloaded mid-flow, it falls back to the local sign-in page, which
-starts the flow again and shows a fresh code.
+**Open Meta page** link points at the URL returned by the login request; the
+status response carries both the code and that URL, so a reloaded page keeps
+them while the sign-in is still running.
+
+**Open sign-in page** opens `/muse-code/login`, which does not start a flow on
+load. It adopts a sign-in that is already pending or shows a **Start sign-in**
+button, so opening or reloading the page never creates a second device flow.
 
 ## Behavior
 
 - **Sign in with Meta** sends `POST /muse-code/login` and shows the device code
   from the answer.
+- The page calls both routes with document-relative, same-origin URLs. In
+  Desktop the `dsh-app://app` protocol handler forwards them to the Host with
+  the session cookie; a served Web page uses its own HTTP origin. Neither
+  surface needs cross-origin allow headers.
 - The page polls `GET /muse-code/status` every two seconds while a sign-in is
   pending, and stops when the state is authorized, failed, or the page unmounts.
 - An authorized status renders **Signed in** without a reload. DSH owns the
