@@ -34,7 +34,9 @@ the way to `api.meta.ai` and restores them in the response. This is a deliberate
 workaround of Meta's client restriction: it does not forge a credential, token
 or signature, and the subscription key remains your own, but Meta may treat the
 reshaping itself as a violation of its terms. The suspension, revocation and
-no-refund risks described above apply with full force.
+no-refund risks described above apply with full force. See
+[docs/ADAPTER_CONTRACT.md](docs/ADAPTER_CONTRACT.md) for the wire rules the
+adapter applies.
 
 ## No warranty, no guarantee
 

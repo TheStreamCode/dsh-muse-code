@@ -5,7 +5,7 @@ Maintainer: Michael Gasperini (Mikesoft)
 
 This repository is an unofficial bundle for DeepSeek Harness that serves Muse Code
 subscription models. The subscription-credential framing in `DISCLAIMER.md` and the pinned wire
-values in `AUTH_CONTRACT.md` are part of the contract: keep them intact and in sync with the
+values in `docs/AUTH_CONTRACT.md` are part of the contract: keep them intact and in sync with the
 sibling Muse plugins (`hermes-muse-code`, `openclaw-muse-code`, `opencode-muse-auth`).
 
 ## Layout
@@ -16,8 +16,9 @@ sibling Muse plugins (`hermes-muse-code`, `openclaw-muse-code`, `opencode-muse-a
   Regenerate with `npm run build`; never edit by hand.
 - `test/` — `node:test` suite; new behavior needs a test.
 - `cordis.patch.yml` — bundle patch that inserts the single integration row.
-- `AUTH_CONTRACT.md` — pinned device-flow and key-mint contract shared with the sibling plugins;
-  DeepSeek Harness implements it, the bundle does not.
+- `docs/AUTH_CONTRACT.md` — pinned device-flow and key-mint contract shared with the sibling
+  plugins; DeepSeek Harness implements it, the bundle does not.
+- `docs/ADAPTER_CONTRACT.md` — compatibility and architecture note for the loopback wire adapter.
 - `.github/workflows/` — CI; do not weaken checks, pins, or permissions.
 
 ## Commands
@@ -42,7 +43,7 @@ any local credential file.
   `@deepseek-ai/dsh-llm-pi-ai` instance — every instance declares the whole provider catalog and
   the extra row cannot activate.
 - Public documentation, comments, and commit messages are in English.
-- Do not change `LICENSE`, `DISCLAIMER.md`, `AUTH_CONTRACT.md`, `SECURITY.md`,
+- Do not change `LICENSE`, `DISCLAIMER.md`, `docs/AUTH_CONTRACT.md`, `SECURITY.md`,
   `CODE_OF_CONDUCT.md`, or release metadata unless the task is about them.
 - Never add instructions that bypass Meta's terms or credential rules. The unofficial /
   use-at-your-own-risk framing stays in the README, `DISCLAIMER.md`, and the package
