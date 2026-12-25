@@ -9,8 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Documentation: the Abyssal Whale cross-link points at the scoped npm package
-  (`@thestreamcode/dsh-abyssal-whale`) now that the theme moved to the TheStreamCode scope.
+- The README link to the Abyssal Whale theme now points to its scoped npm package (`@thestreamcode/dsh-abyssal-whale`).
 
 ## [0.4.3] - 2026-12-20
 
