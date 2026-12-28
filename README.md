@@ -53,7 +53,7 @@ If the Settings page cannot reach the Host, run `/muse-login` in a chat instead;
 
 ## Requirements and compatibility
 
-- DeepSeek Harness `0.3.0-rc.4` or a compatible 0.3.x release with the pi-ai `meta` provider; the package declares `engines.dsh: "^0.3.0-rc.4"`.
+- DeepSeek Harness `0.4.0-rc.1` or a compatible 0.4.x release with the pi-ai `meta` provider; the package declares `engines.dsh: "^0.4.0-rc.1"`.
 - Node.js 24 or newer on the DSH host, as declared by `engines.node`.
 - A Meta account with an active Muse Code subscription.
 - Runtime dependencies: none. TypeScript and `@types/node` are development-only.

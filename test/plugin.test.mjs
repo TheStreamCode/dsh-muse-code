@@ -164,7 +164,7 @@ test("manifest: bundle patch inserts one row and the client half is exported", a
   assert.equal(manifest.exports["./client"], "./client/client.js")
   assert.ok(manifest.files.includes("client/client.js"))
   assert.ok(manifest.files.includes("locale/*.json"))
-  assert.equal(manifest.engines.dsh, "^0.3.0-rc.4")
+  assert.equal(manifest.engines.dsh, "^0.4.0-rc.1")
   assert.match(manifest.engines.node, /^>=24/)
   assert.equal(manifest.main, "./lib/index.js")
   for (const target of ["./lib/index.js", "./client/client.js", "./assets/icon-180.png"]) {
@@ -940,6 +940,14 @@ test("model entries mirror the catalog for Spark and use family defaults otherwi
   assert.equal(museModelEntry("muse-ember-1.1").maxTokens, 524_288)
   assert.equal(museModelEntry("muse-ember-1.1").reasoningEfforts.max, "max")
   assert.equal(museModelEntry("muse-spark-1.3-contributor").reasoningEfforts.max, undefined)
+  const contributor12 = museModelEntry("muse-spark-1.2-contributor")
+  assert.equal(contributor12.id, "muse-spark-1.2-contributor")
+  assert.equal(contributor12.name, "Muse Spark 1.2 Contributor")
+  assert.deepEqual(contributor12.input, ["text", "image"])
+  assert.equal(contributor12.reasoningEfforts.high, "high")
+  assert.equal(contributor12.reasoningEfforts.max, undefined)
+  assert.equal(museModelEntry("muse-future-2.0").contextWindow, 1_048_576)
+  assert.equal(museModelEntry("muse-future-2.0").maxTokens, 131_072)
 
   assert.equal(isChatModelId("muse-wonder-1.0"), true)
   assert.equal(isChatModelId("muse-image-1.0"), false)

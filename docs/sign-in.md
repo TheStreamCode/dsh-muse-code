@@ -1,6 +1,6 @@
 # Sign-in plumbing
 
-DSH 0.3.0-rc.4 exposes no generic Remote method for starting a provider OAuth flow,
+DSH 0.4.0-rc.1 exposes no generic Remote method for starting a provider OAuth flow,
 so the Settings page cannot call the authorization seam directly. The bundle
 therefore registers exact local Web routes on the Host's own HTTP server:
 

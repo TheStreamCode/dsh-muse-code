@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-28
+
+### Changed
+
+- DSH `0.4.0-rc.1` compatibility: `engines.dsh` is now `^0.4.0-rc.1`. Live model sync keeps contributor ids removed from DSH 0.4's built-in pi-ai catalog when Meta still lists them, and generated model entries match the catalog profile accepted by DSH 0.4.
+- Development toolchain moved to TypeScript 7.1.2 with explicit Node type roots; documentation targets DSH 0.4.
+
 ## [0.4.4] - 2026-12-20
 
 ### Changed
