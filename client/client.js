@@ -33,7 +33,7 @@ const HOW_TO_TITLE = "How DSH uses these models"
 const HOW_TO_INTRO =
   "The plugin declares DSH's shipped meta route as muse-code-oauth and points it at a local adapter. Signing in stores the subscription credential and syncs the model list from your Meta account."
 const HOW_TO_NOTE =
-  "Run this command in a chat when this page cannot reach the local Host. It runs the same Meta device-code flow."
+  "Run this command in a chat when this page cannot reach the local Host. It runs the same Meta device-code flow. Removing the meta provider row under Settings → Models also signs out Muse Code."
 
 // Scoped under .mso-root so this page and the Gemini OAuth page can be mounted
 // together. Tokens only: the theme owns every color.

@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-29
+
+### Changed
+
+- The Muse Code OAuth settings page now notes that removing the `meta` provider row under Settings → Models also signs out Muse Code; the reference documents the same behavior.
+- Removed the unnecessary `dsh.client.immediately` stage-one prefetch so the client bundle can run under DSH script isolation.
+- Added `TRADEMARKS.md` to the npm package so the README link resolves on npm.
+
 ## [0.5.0] - 2026-12-28
 
 ### Changed

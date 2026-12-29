@@ -233,6 +233,7 @@ test("the page shows the signed-in state and hides the device code", async () =>
     assert.match(text, /muse-code-oauth/)
     assert.match(text, /Meta device code/)
     assert.match(text, /Synced from your Meta account/)
+    assert.match(text, /Removing the meta provider row under Settings → Models also signs out Muse Code\./)
     assert.ok(findButton(tree, "Sign in again"), "the page offers Sign in again")
     assert.equal(findButton(tree, "Sign in with Meta"), undefined)
     assert.equal(

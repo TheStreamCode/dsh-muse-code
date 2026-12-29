@@ -57,3 +57,8 @@ group use that name. The route id stays `meta`; only the label changes.
 Installations upgraded from 0.3.x still stored **Muse Code (Meta
 subscription)**. The plugin renames that legacy label on the next boot and
 leaves a display name you edited by hand untouched.
+
+Removing that provider row in **Settings → Models** is treated as a sign-out:
+the plugin deletes the stored `llm-pi-ai/meta` OAuth record and clears the
+mirrored credential reference, as the page note explains. Signing in again
+restores the route and credential.
